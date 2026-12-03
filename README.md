@@ -1,5 +1,7 @@
 # r36s-lean
 
+**Status: work in progress. The full bootable OS image is NOT built yet. This repo has the parts (menu, installer, measurements). The image build script is added when it boots on a real R36S.**
+
 A lean front end and install kit for the R36S handheld (RK3326, 1 GB RAM, 640x480), built on dArkOSen-R36 11112026.
 Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, battery keys) and remove the idle bloat.
 
