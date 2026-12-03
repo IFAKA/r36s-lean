@@ -946,14 +946,20 @@ static void teardown_and_exec(SDL_Window *win, SDL_GLContext ctx, const char *cm
     const char *vd = getenv("SDL_VIDEODRIVER"); char qv[128] = ""; if (vd) { snprintf(qv, sizeof qv, "SDL_VIDEODRIVER=%.100s ", vd); unsetenv("SDL_VIDEODRIVER"); } /* the game gets the environment EmulationStation gives it */
     n += strlen(qv); full = realloc(full, n);
     const char *gl = getenv("R36_GAMELOG"); if (!gl) gl = "/roms/r36-debug/last-game.log"; /* what the game printed, kept on the card: /tmp is lost at power off */
-    char qg[PATH_MAX * 2]; sq(qg, sizeof qg, gl); n += strlen(qg) * 4 + 300; full = realloc(full, n);
-    snprintf(full, n, "mkdir -p \"$(dirname %s)\" 2>/dev/null; { %s\n} > %s 2>&1; (echo == after; sudo dmesg | tail -25; amixer sget Master; ls -l /dev/dri) >> %s 2>&1\n%sR36_RESUME=%s exec %s", qg, cmd, qg, qg, qv, qr, qs);
+    char qg[PATH_MAX * 2]; sq(qg, sizeof qg, gl); n += strlen(qg) * 8 + 500; full = realloc(full, n);
+    /* the start line and a sync every 2 s while the game runs: a crash that reboots the console (kernel panic reboots after
+       1 s) still leaves which game ran and its last output on the card; the exit code tells a game crash (139 = SIGSEGV) */
+    snprintf(full, n, "mkdir -p \"$(dirname %s)\" 2>/dev/null; echo \"== start uptime=$(cut -d' ' -f1 /proc/uptime)\" > %s; sync -f %s; "
+        "( while sleep 2; do sync -f %s; done ) & r36s=$!; { %s\n} >> %s 2>&1; rc=$?; kill $r36s 2>/dev/null; "
+        "(echo \"== after rc=$rc\"; sudo dmesg | tail -25; amixer sget Master; ls -l /dev/dri) >> %s 2>&1; sync -f %s\n%sR36_RESUME=%s exec %s",
+        qg, qg, qg, qg, cmd, qg, qg, qg, qv, qr, qs);
     if (access("/home/ark", X_OK) == 0) { if (chdir("/home/ark")) {} } else if (chdir("/")) {}
     execl("/bin/bash", "bash", "-c", full, (char *)NULL);
     perror("exec bash"); exit(1);
 }
 
 int main(int argc, char **argv) {
+    signal(SIGHUP, on_sig); signal(SIGUSR1, on_sig); /* first: a re-scan signal (games card mounted late) must never kill a menu that is still starting */
     (void)argc;
     root1 = getenv("R36_ROOT") ? getenv("R36_ROOT") : "/roms";
     root2 = getenv("R36_ROOT2") ? getenv("R36_ROOT2") : "/roms2";
@@ -986,7 +992,6 @@ int main(int argc, char **argv) {
       if (!access(f2, F_OK)) { unlink(f2); unlink(f1); LOG("es-sysrestart: reboot"); if (lf) fclose(lf); if (system(envcmd("R36_CMD_REBOOT", "sudo systemctl reboot"))) {} return 0; }
       if (!access(f3, F_OK)) { unlink(f3); unlink(f1); LOG("es-shutdown: power off"); if (lf) fclose(lf); if (system(envcmd("R36_CMD_OFF", "sudo systemctl poweroff"))) {} return 0; }
       unlink(f1); }
-    signal(SIGHUP, on_sig); signal(SIGUSR1, on_sig);
 
     double t_scan0 = wall_ms();
     es_settings = readfile(esp, NULL);

@@ -249,6 +249,13 @@ def main():
         j = dts.index('\t\t' + sw + ' {', i0)
         mm = re.compile(r'(linux,code = <)0x[0-9a-f]+>').search(dts, j); assert mm and mm.start() - j < 200
         dts = dts[:mm.start()] + mm.group(1) + code + '>' + dts[mm.end():]
+    # 12. crash log kept over a reboot (pstore ramoops), same RAM region and sizes as the stock dtb (ramoops_mem
+    #     region@110000, 0xf0000 bytes, record 0x20000, console 0x80000). The kernel has CONFIG_PSTORE_RAM=y but the
+    #     ROCKNIX base gives it no memory, and PANIC_TIMEOUT=1 reboots 1 s after a panic, so a crash left no trace.
+    assert 'ramoops' not in dts
+    m = re.search(r'(\treserved-memory \{.*?ranges;\n)', dts, re.S); assert m
+    dts = dts.replace(m.group(1), m.group(1) + '\n\t\tramoops@110000 {\n\t\t\tcompatible = "ramoops";\n\t\t\treg = <0x00 0x110000 0x00 0xf0000>;\n'
+                      '\t\t\trecord-size = <0x20000>;\n\t\t\tconsole-size = <0x80000>;\n\t\t\tpmsg-size = <0x10000>;\n\t\t\tftrace-size = <0x00>;\n\t\t};\n', 1)
     open(out + '.dts', 'w').write(dts)
     r = subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', out, out + '.dts'], capture_output=True, text=True)
     if r.returncode: print(r.stderr); sys.exit(1)

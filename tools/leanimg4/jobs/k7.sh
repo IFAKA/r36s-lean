@@ -111,9 +111,26 @@ cat > /m/etc/udev/rules.d/60-mali-k7.rules <<'EOT'
 KERNEL=="mali0", MODE="0666"
 SUBSYSTEM=="dma_heap", MODE="0666"
 EOT
-# games card 2 (label ROMS): mounted on /roms2 when present, boot never waits for it
+# games card 2 (label ROMS): mounted on /roms2 whenever it shows up, boot never waits for it (nofail). The old
+# x-systemd.device-timeout=3 gave up for good when the card came late (owner 2026-12-03: games gone after a crash reboot);
+# udev now asks for roms2.mount on every add, and the menu re-scans (SIGUSR1) once the mount is up.
 mkdir -p /m/roms2
-grep -q ' /roms2 ' /m/etc/fstab || printf 'LABEL=ROMS /roms2 exfat nofail,x-systemd.device-timeout=3,defaults,umask=000,uid=1000,gid=1000,noatime 0 0\n' >> /m/etc/fstab
+sed -i '\| /roms2 |d' /m/etc/fstab
+printf 'LABEL=ROMS /roms2 exfat nofail,defaults,umask=000,uid=1000,gid=1000,noatime 0 0\n' >> /m/etc/fstab
+printf 'ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="ROMS", ENV{SYSTEMD_WANTS}+="roms2.mount"\n' > /m/etc/udev/rules.d/61-r36-roms2.rules
+cat > /m/etc/systemd/system/r36-roms2-rescan.service <<'EOT'
+[Unit]
+Description=Menu re-scan after the games card is mounted
+After=roms2.mount
+BindsTo=roms2.mount
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/pkill -USR1 -x emulationstation
+[Install]
+WantedBy=roms2.mount
+EOT
+mkdir -p /m/etc/systemd/system/roms2.mount.wants && ln -sf ../r36-roms2-rescan.service /m/etc/systemd/system/roms2.mount.wants/r36-roms2-rescan.service
+chmod 644 /m/etc/udev/rules.d/61-r36-roms2.rules /m/etc/systemd/system/r36-roms2-rescan.service; echo "ROMS2: $(grep -c ' /roms2 ' /m/etc/fstab) $(grep -c device-timeout=3 /m/etc/fstab)"
 printf 'blacklist panfrost\ninstall panfrost /bin/false\n' > /m/etc/modprobe.d/nopanfrost.conf; chmod 644 /m/etc/modprobe.d/nopanfrost.conf; chown 0:0 /m/etc/modprobe.d/nopanfrost.conf
 chmod 644 /m/etc/modules-load.d/k7.conf /m/etc/udev/rules.d/60-mali-k7.rules; chown 0:0 /m/etc/modules-load.d/k7.conf /m/etc/udev/rules.d/60-mali-k7.rules
 grep -c "rocknix-joypad/rocknix-joypad.ko\|mali-bifrost/mali_kbase.ko\|rocknix-singleadc" /m/usr/lib/modules/7.1.2/modules.dep

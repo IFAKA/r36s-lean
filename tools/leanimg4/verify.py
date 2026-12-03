@@ -91,7 +91,7 @@ if NOES:
         if m.mode & 0o170000 != 0o100000 or m.size > 2000000: continue
         if not (pth.startswith('/etc/systemd') or pth.startswith('/usr/local/bin') or pth.startswith('/usr/lib/systemd')): continue
         for n, l in enumerate(tr.read_bytes(ino).decode(errors='replace').split('\n'), 1):
-            if 'emulationstation.sh' in l or (l.startswith('ExecStart') and 'emulationstation' in l and 'r36-frontend' not in l) or 'R36_USE_ES' in l: hits.append('%s:%d' % (pth, n))
+            if 'emulationstation.sh' in l or (l.startswith('ExecStart') and 'emulationstation' in l and 'r36-frontend' not in l and 'pkill -USR1 -x emulationstation' not in l) or 'R36_USE_ES' in l: hits.append('%s:%d' % (pth, n))
     chk('N04 nothing starts ES: no emulationstation.sh / ES ExecStart / R36_USE_ES in /etc/systemd, /usr/lib/systemd, /usr/local/bin', not hits, ' '.join(hits))
     fe = rd('/usr/local/bin/r36-frontend.sh'); rc_ = rd('/usr/local/bin/r36-recovery.sh')
     ok = fe == pay2('r36-frontend.sh') and rc_ == pay2('r36-recovery.sh') and nodes['/usr/local/bin/r36-recovery.sh'][1].mode & 0o111 and nodes['/usr/local/bin/r36-frontend.sh'][1].mode & 0o111
@@ -153,7 +153,7 @@ if V3:
         same.append(x in nodes and x in bn and rd(x) == bn[x][2].read_bytes(bn[x][0]))
     chk('U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2', all(same), str([i for i, k in enumerate(same) if not k]))
     ad, rm_ = sorted(set(nodes) - set(bn)), sorted(set(bn) - set(nodes))
-    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/roms2|/etc/udev/rules\.d/60-mali-k7\.rules)$') if V4 else None
+    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/roms2|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/roms2\.mount\.wants)$') if V4 else None
     odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p))]
     chk('R01c (leanimg3) node set differs from leanimg2 only by explained paths: %d added, %d removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0)' % (len(ad), len(rm_)), not odd, str(odd[:5]))
     junk = [p for p in nodes if p.startswith(('/usr/include/', '/usr/share/doc/', '/usr/share/man/', '/var/lib/apt/lists/', '/var/cache/apt/')) or fnmatch.fnmatchcase(p, '/usr/bin/qemu-*') or fnmatch.fnmatchcase(p, '/usr/lib/*.a')]

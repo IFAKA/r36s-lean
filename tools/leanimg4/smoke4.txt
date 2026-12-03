@@ -1,6 +1,7 @@
 SWITCH-ROOT /r
+SMOKE PASS S01 rootfs mounts rw (btrfs rw,noatime,compress=zlib:1,ssd_spread,discard=async,nospace_cache,subvolid)
 SMOKE FAIL S02 systemd reaches multi-user.target, no failed units (state=starting multi-user=active failed=[351mp.service batteryplus.service boot_volume.service cpu-governor.service dmc-governor.service fix-power-led.service gamma-persist.service gpu-freq.service welcome-message.service zram_autostart.service ])
-SMOKE PASS S03a menu binary is ELF aarch64 and executable (ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), dynamically  sha1=e5a00d7b217e)
+SMOKE PASS S03a menu binary is ELF aarch64 and executable (ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), dynamically  sha1=428f93a41dfd)
 SMOKE PASS S03b r36-frontend.sh and r36-recovery.sh pass bash -n (bash GNU bash, version 5.2.37(1)-release (aar)
 SMOKE PASS S03c r36menu-v1 links to the menu; no ES resources dir (emulationstation emulationstation.sh )
 SMOKE PASS S03d supervisor: 3 crashes -> recovery, es-restart/TERM restart without recovery, exit 0 -> recovery, es-shutdown -> power off (RUN 1 RUN 2 RUN 3 RECOVERY RUN 4 RUN 5 RUN 6 RECOVERY RUN 7 POWEROFF )
@@ -43,4 +44,4 @@ Legend: LOAD   → Reflects whether the unit definition was properly loaded.
 
 qemu rc 0; boot kernel is the Alpine virt kernel, not the console 4.4 kernel; hardware units (LEDs, audio, battery) cannot work in a VM
 NOTE S02: all 10 failed units need console hardware that the VM does not have (cpufreq/devfreq sysfs, power LED GPIO, battery gauge, ALSA volume, zram module, kmsdrm display for emulationstation and welcome-message). Nothing failed from a missing file or a bad lean edit that the log shows; this line cannot be PASS in a VM. NOT CHECKED: same units on the real console (needs the device).
-smoke: 10 PASS, 1 FAIL
+smoke: 11 PASS, 1 FAIL
