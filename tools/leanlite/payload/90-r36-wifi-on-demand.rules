@@ -1,0 +1,2 @@
+# NetworkManager (and wpa_supplicant, which NM starts over D-Bus) run only while a Wi-Fi interface exists.
+SUBSYSTEM=="net", KERNEL=="wlan*", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="NetworkManager.service"

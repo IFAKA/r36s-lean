@@ -1,0 +1,9 @@
+	<system>
+		<name>r36tools</name>
+		<fullname>R36 Tools</fullname>
+		<path>/opt/r36tools/</path>
+		<extension>.sh .SH</extension>
+		<command>%ROM%</command>
+		<platform>tools</platform>
+		<theme>tools</theme>
+	</system>
