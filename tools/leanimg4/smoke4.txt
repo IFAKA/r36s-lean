@@ -1,0 +1,46 @@
+SWITCH-ROOT /r
+SMOKE FAIL S02 systemd reaches multi-user.target, no failed units (state=starting multi-user=active failed=[351mp.service batteryplus.service boot_volume.service cpu-governor.service dmc-governor.service fix-power-led.service gamma-persist.service gpu-freq.service welcome-message.service zram_autostart.service ])
+SMOKE PASS S03a menu binary is ELF aarch64 and executable (ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), dynamically  sha1=e5a00d7b217e)
+SMOKE PASS S03b r36-frontend.sh and r36-recovery.sh pass bash -n (bash GNU bash, version 5.2.37(1)-release (aar)
+SMOKE PASS S03c r36menu-v1 links to the menu; no ES resources dir (emulationstation emulationstation.sh )
+SMOKE PASS S03d supervisor: 3 crashes -> recovery, es-restart/TERM restart without recovery, exit 0 -> recovery, es-shutdown -> power off (RUN 1 RUN 2 RUN 3 RECOVERY RUN 4 RUN 5 RUN 6 RECOVERY RUN 7 POWEROFF )
+SMOKE PASS S03e supervisor adopts a plain r36menu-v1 file as the menu and restores the link (menuB=b09aec0b link=/tmp/fe/menuB)
+SMOKE PASS S03f recovery menu: reset moves es_settings.cfg to .bak, reboot and power off call sudo, start-menu leaves and clears the marker (rc=0 MENU 4 MENU 5 SUDO reboot MENU 6 SUDO shutdown now MENU 1 )
+SMOKE PASS S04 journald is volatile (RAM only, no files on disk) (files-on-disk=0 run-dir=yes conf=[Storage=volatile RuntimeMaxUse=2M ] /var/log/journal)
+SMOKE PASS S05 smbd nmbd ssh NetworkManager filebrowser not running after boot (running=[])
+SMOKE PASS S06 r36-growfs ran once and the file system fills the disk (dev=4913627136 fs=4913627136 done-flag=yes unit=success)
+SMOKE PASS S07 Services.sh and R36 Tools system exist (-rwxr-xr-x 1 root root 2514 Dec  2 19:40 Services.sh lrwxrwxrwx 1 root root   33 Dec  2 19:40 System Info.sh -> /opt/system/System/System Info.sh )
+SMOKE-FAILED-UNITS: 351mp.service batteryplus.service boot_volume.service cpu-governor.service dmc-governor.service fix-power-led.service gamma-persist.service gpu-freq.service welcome-message.service zram_autostart.service 
+SMOKE-END
+failed units detail:: 351mp.service batteryplus.service boot_volume.service cpu-governor.service dmc-governor.service fix-power-led.service gamma-persist.service gpu-freq.service welcome-message.service zram_autostart.service 
+== 351mp.service: 351mp.service: Failed with result 'exit-code'.|Failed to start 351mp.service - 351MP Fixes.|
+== batteryplus.service: batteryplus.service: Start request repeated too quickly.|batteryplus.service: Failed with result 'exit-code'.|Failed to start batteryplus.service - Batteryplus daemon.|
+== boot_volume.service: boot_volume.service: Failed with result 'exit-code'.|Failed to start boot_volume.service - Set boot volume.|
+== cpu-governor.service: cpu-governor.service: Failed with result 'exit-code'.|Failed to start cpu-governor.service - Set CPU governor at boot.|
+== dmc-governor.service: dmc-governor.service: Failed with result 'exit-code'.|Failed to start dmc-governor.service - Set DMC (RAM) frequency at boot.|
+== fix-power-led.service: fix-power-led.service: Failed with result 'exit-code'.|Failed to start fix-power-led.service - Initialize Power LED GPIO.|
+== gamma-persist.service: gamma-persist.service: Failed with result 'exit-code'.|Failed to start gamma-persist.service - Apply persisted gamma setting.|
+== gpu-freq.service: gpu-freq.service: Failed with result 'exit-code'.|Failed to start gpu-freq.service - Set GPU max frequency at boot.|
+== welcome-message.service: welcome-message.service: Failed with result 'exit-code'.|Failed to start welcome-message.service - Show custom boot welcome message.|
+== zram_autostart.service: zram_autostart.service: Failed with result 'exit-code'.|Failed to start zram_autostart.service - ZRam Manager Service.|
+UNIT                    LOAD   ACTIVE SUB    DESCRIPTION
+351mp.service           loaded failed failed 351MP Fixes
+batteryplus.service     loaded failed failed Batteryplus daemon
+boot_volume.service     loaded failed failed Set boot volume
+cpu-governor.service    loaded failed failed Set CPU governor at boot
+dmc-governor.service    loaded failed failed Set DMC (RAM) frequency at boot
+fix-power-led.service   loaded failed failed Initialize Power LED GPIO
+gamma-persist.service   loaded failed failed Apply persisted gamma setting
+gpu-freq.service        loaded failed failed Set GPU max frequency at boot
+welcome-message.service loaded failed failed Show custom boot welcome message
+zram_autostart.service  loaded failed failed ZRam Manager Service
+
+Legend: LOAD   → Reflects whether the unit definition was properly loaded.
+        ACTIVE → The high-level unit activation state, i.e. generalization of SUB.
+        SUB    → The low-level unit activation state, values depend on unit type.
+
+10 loaded units listed.
+
+qemu rc 0; boot kernel is the Alpine virt kernel, not the console 4.4 kernel; hardware units (LEDs, audio, battery) cannot work in a VM
+NOTE S02: all 10 failed units need console hardware that the VM does not have (cpufreq/devfreq sysfs, power LED GPIO, battery gauge, ALSA volume, zram module, kmsdrm display for emulationstation and welcome-message). Nothing failed from a missing file or a bad lean edit that the log shows; this line cannot be PASS in a VM. NOT CHECKED: same units on the real console (needs the device).
+smoke: 10 PASS, 1 FAIL

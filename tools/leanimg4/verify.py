@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""verify.py IMG [--stock STOCK_IMG]: read the built image back (pure Python btrfs reader + mtools) and print one PASS/FAIL per change.
+Needs manifest.json.gz and vm.log next to the image. With --stock also compares 300 random kept files byte by byte."""
+import fnmatch, gzip, hashlib, json, os, random, struct, subprocess, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+import btrfs_ro as B
+REPO = os.path.dirname(os.path.dirname(HERE)); PAY = os.path.join(REPO, 'tools/leanlite/payload')
+if not os.path.isdir(PAY): PAY = '/Users/faka/code/r36s/tools/leanlite/payload'
+P1, P2, MODEL = 32768 * 512, 237568 * 512, 'Y3506_V05_20251215 2601'
+img = sys.argv[1]; stock = sys.argv[sys.argv.index('--stock') + 1] if '--stock' in sys.argv else None
+d = os.path.dirname(os.path.abspath(img))
+NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
+V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
+V4 = os.path.basename(img).startswith('leanimg4')
+man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
+fs, t = B.open_default(img, P2)
+nodes = {p: (ino, m, tr) for (p, ino, m), tr in t.walk()}
+fails = 0
+
+
+def chk(name, ok, info=''):
+    global fails
+    print('%s %s%s' % ('PASS' if ok else 'FAIL', name, (' (' + info + ')') if info else '')); fails += 0 if ok else 1
+
+
+def rd(p): ino, m, tr = nodes[p]; return tr.read_bytes(ino)
+def pay(n): return open(os.path.join(PAY, n), 'rb').read()
+def pay2(n): return open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'payload', n), 'rb').read()
+def link(p): return rd(p).decode() if p in nodes and nodes[p][1].mode & 0o170000 == 0o120000 else None
+
+
+def mt(*a):
+    r = subprocess.run([a[0], '-i', '%s@@%d' % (img, P1)] + list(a[1:]), capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK='1'))
+    return r.stdout if r.returncode == 0 else None
+
+
+bad = [p for p in man['drop_prefix'] if any(x == p or x.startswith(p + '/') for x in nodes)]
+bad += [g for g in man['drop_glob'] if any(fnmatch.fnmatchcase(x, g) for x in nodes)]
+chk('R01 junk dropped (prefixes and globs absent)', not bad, str(bad[:3]))
+import re as _r
+OKP = _r.compile(r'^(/etc/alternatives/[^/]+\.gz|/etc/ssl/certs/[^/]+|/usr/share/ca-certificates/mozilla/[^/]+|/etc/ca-certificates\.conf\.dpkg-old|/opt/OpenBor/OpenBOR\.3\.0|/usr/lib/(aarch64|arm)-linux-gnueabihf?/lib[A-Za-z0-9_+-]+\.so\.[0-9.]+|/usr/lib/aarch64-linux-gnu/lib[A-Za-z0-9_+-]+\.so\.[0-9.]+|/usr/lib/aarch64-linux-gnu/vlc/lua/playlist/youtube\.luac|/var/lib/dpkg/[a-z-]+)$')
+miss = [p for p, s in man['files'].items() if (p not in nodes and not (V3 and OKP.match(p)) and not (V4 and ('4.4.189' in p or p.startswith('/home/ark/.config/.GameLoadingIMode')))) or (not V3 and nodes[p][1].size != s)]   # leanimg3: existence only (apt, cores, wpa, OpenBOR change sizes; U-checks cover those)
+chk('R01b every kept file present with the planned size (%d files)' % len(man['files']), not miss, str(miss[:3]))
+if not V3: chk('R01c node count equals plan', len(nodes) == man['lean_nodes'], '%d vs %d' % (len(nodes), man['lean_nodes']))
+chk('R02 retroarch32 cheats+assets are symlinks to retroarch', link('/home/ark/.config/retroarch32/cheats') == '../retroarch/cheats' and link('/home/ark/.config/retroarch32/assets') == '../retroarch/assets')
+fst = rd('/etc/fstab').decode()
+chk('R03 firstboot off, post-firstboot fstab', '/etc/systemd/system/multi-user.target.wants/firstboot.service' not in nodes and 'mmcblk0p2 / btrfs' in fst and 'mmcblk0p3 /roms exfat nofail' in fst and '/roms/tools /opt/system/Tools' in fst)
+chk('R04 growfs unit installed and enabled', b'resize max' in rd('/etc/systemd/system/r36-growfs.service') and link('/etc/systemd/system/multi-user.target.wants/r36-growfs.service') == '/etc/systemd/system/r36-growfs.service')
+chk('R05 journald volatile 2M, no persistent journal', rd('/etc/systemd/journald.conf.d/r36.conf') == pay('journald-r36.conf') and not [p for p in nodes if p.startswith('/var/log/journal/')])
+mb = rd(link('/opt/r36menu/r36menu-v1') or '/opt/r36menu/r36menu-v1') if NOES else rd('/opt/r36menu/r36menu-v1')
+if NOES: chk('R06a menu binary equals build (ELF, executable), reached through /opt/r36menu/r36menu-v1', hashlib.sha256(mb).hexdigest() == man['menu_sha256'] and mb[:4] == b'\x7fELF' and bool(nodes['/usr/bin/emulationstation/emulationstation'][1].mode & 0o111))
+else: chk('R06a menu binary equals build (ELF, executable)', hashlib.sha256(mb).hexdigest() == man['menu_sha256'] and mb[:4] == b'\x7fELF' and bool(nodes['/opt/r36menu/r36menu-v1'][1].mode & 0o111))
+if not NOES: chk('R06b front end script + service ExecStart + ES fallback present', rd('/usr/local/bin/r36-frontend.sh') == pay('r36-frontend.sh') and b'ExecStart=/usr/local/bin/r36-frontend.sh' in rd('/etc/systemd/system/emulationstation.service') and '/usr/bin/emulationstation/emulationstation.sh' in nodes)
+cfg = rd('/etc/emulationstation/es_systems.cfg').decode()
+chk('R07 R36 Tools system in es_systems.cfg (balanced) + Services.sh', '<name>r36tools</name>' in cfg and cfg.count('<system>') == cfg.count('</system>') and rd('/opt/r36tools/Services.sh') == pay('Services.sh'))
+names = {p.rsplit('/', 1)[1] for p in nodes if p.startswith('/etc/systemd/system/') and nodes[p][1].mode & 0o170000 == 0o120000}
+chk('R08 off at boot: remote-autostart, NetworkManager, wpa_supplicant, wifi_monitor, es-status-daemon, apt/dpkg/e2scrub/xfs timers', not (names & set(man['lean_units'])), str(names & set(man['lean_units'])))
+chk('R09 Wi-Fi udev rule', rd('/etc/udev/rules.d/90-r36-wifi-on-demand.rules') == pay('90-r36-wifi-on-demand.rules'))
+chk('R10 marker /etc/r36-leanos', '/etc/r36-leanos' in nodes)
+kept = [u for u in man['keep_units'] if (u + '.service') not in names]
+chk('R11 kept at boot: keys, sound, battery, governors, ES unit', not kept, str(kept))
+chk('R12 menu libs on the OS (libSDL2, libGLESv2)', all(('/usr/lib/aarch64-linux-gnu/' + x) in nodes for x in ('libSDL2-2.0.so.0', 'libGLESv2.so.2')))
+ls = (mt('mdir', '-b', '::') or b'').decode()
+dt = mt('mcopy', '::rk3326-r36s-linux.dtb', '-')
+if not V4: chk('B01 screen model: marker + dtb equals Soy Sauce dtb + boot.ini loads it', ('DTBs installed - ' + MODEL) in ls and dt is not None and dt == mt('mcopy', '::dtb/soysauce/%s/rk3326-r36s-linux.dtb' % MODEL, '-') and b'rk3326-r36s-linux.dtb' in (mt('mcopy', '::boot.ini', '-') or b''))
+ini = (mt('mcopy', '::boot.ini', '-') or b'').decode()
+if not V4: chk('B02 boot.ini: swiotlb=1024 once, root=/dev/mmcblk0p2', ini.count('swiotlb=1024') == 1 and 'root=/dev/mmcblk0p2' in ini)
+if not V4: chk('B03 no firstboot.sh / expandtoexfat.sh / fstab.exfat on BOOT; kernel and uInitrd kept', not any(x in ls for x in ('firstboot.sh', 'expandtoexfat.sh', 'fstab.exfat')) and 'Image' in ls and 'uInitrd' in ls)
+chk('F01 btrfs features safe for kernel 4.4 (compat_ro=0, incompat subset of 0x361, crc32c)', fs.compat_ro == 0 and fs.incompat & ~0x361 == 0 and fs.csum_type == 0, 'incompat=0x%x compat_ro=0x%x' % (fs.incompat, fs.compat_ro))
+comp = sum(1 for ino, ex in list(t.extents.items())[:20000] for fo, e in ex[:1] if e[16] == 1)
+chk('F02 data is zlib-compressed (extents sampled)', comp > 1000, '%d zlib extents in sample' % comp)
+vl = open(os.path.join(d, 'vm-k7.log' if V4 else (('vm-img3.log' if V3 else 'vm2.log') if NOES else 'vm.log')), 'rb').read().decode(errors='replace')
+chk('F03 btrfs check --readonly clean (run in the build VM)', 'CHECK-RC 0' in vl and ('JOB-OK' in vl if V3 else 'TAR-RC 0' in vl) and ('RESIZE-RC 0' in vl or V4) and 'no error found' in vl)
+chk('F04 image size matches manifest', os.path.getsize(img) == man['image_bytes'], '%.2f GB' % (os.path.getsize(img) / 1e9))
+if NOES:
+    import re, struct
+    ES = '/usr/bin/emulationstation/'
+    esfiles = sorted(p for p in nodes if p.startswith(ES))
+    chk('N01a no ES binary copy, resources, themes or backups in the image', esfiles == [ES + 'emulationstation', ES + 'emulationstation.sh'] and not [p for p in nodes if p.endswith('emulationstation.darkosen') or p.startswith('/root/es_original') or p.startswith('/etc/emulationstation/themes') or p.startswith('/home/ark/.emulationstation/themes') or p.endswith('imagecache.db')], str(esfiles[:6]))
+    chk('N01b ES settings/systems/hooks kept (es_systems.cfg, es_input.cfg, es_settings.cfg, game-start, game-end)', all(x in nodes for x in ('/etc/emulationstation/es_systems.cfg', '/etc/emulationstation/es_input.cfg', '/home/ark/.emulationstation/es_settings.cfg', '/home/ark/.emulationstation/scripts/game-start', '/home/ark/.emulationstation/scripts/game-end')))
+    mbin = rd(ES + 'emulationstation'); msha = hashlib.sha1(mbin).hexdigest()
+    chk('N02a /usr/bin/emulationstation/emulationstation is our menu (sha1 equals build, ELF aarch64, mode 755)', msha == man['menu_sha1'] and mbin[:4] == b'\x7fELF' and struct.unpack_from('<H', mbin, 18)[0] == 0xB7 and nodes[ES + 'emulationstation'][1].mode & 0o7777 == 0o755, msha)
+    chk('N02b /opt/r36menu/r36menu-v1 is a link to it (Update Menu.sh keeps working)', link('/opt/r36menu/r36menu-v1') == ES + 'emulationstation')
+    chk('N02c emulationstation.sh is the compat wrapper that execs the menu', rd(ES + 'emulationstation.sh') == pay2('emulationstation.sh'))
+    unit = rd('/etc/systemd/system/emulationstation.service').decode()
+    refs = {'ogage.service': 'After=emulationstation.service', 'boot_volume.service': 'emulationstation.service', 'recovery-check.service': 'Before=emulationstation.service'}
+    badref = [u for u, t in refs.items() if t not in rd('/etc/systemd/system/' + u).decode()]
+    chk('N03 unit still named emulationstation.service, ExecStart=r36-frontend.sh, User=ark; ogage/boot_volume/recovery-check still reference it', 'ExecStart=/usr/local/bin/r36-frontend.sh' in unit and 'User=ark' in unit and not badref, str(badref))
+    hits = []
+    for pth, (ino, m, tr) in sorted(nodes.items()):
+        if m.mode & 0o170000 != 0o100000 or m.size > 2000000: continue
+        if not (pth.startswith('/etc/systemd') or pth.startswith('/usr/local/bin') or pth.startswith('/usr/lib/systemd')): continue
+        for n, l in enumerate(tr.read_bytes(ino).decode(errors='replace').split('\n'), 1):
+            if 'emulationstation.sh' in l or (l.startswith('ExecStart') and 'emulationstation' in l and 'r36-frontend' not in l) or 'R36_USE_ES' in l: hits.append('%s:%d' % (pth, n))
+    chk('N04 nothing starts ES: no emulationstation.sh / ES ExecStart / R36_USE_ES in /etc/systemd, /usr/lib/systemd, /usr/local/bin', not hits, ' '.join(hits))
+    fe = rd('/usr/local/bin/r36-frontend.sh'); rc_ = rd('/usr/local/bin/r36-recovery.sh')
+    ok = fe == pay2('r36-frontend.sh') and rc_ == pay2('r36-recovery.sh') and nodes['/usr/local/bin/r36-recovery.sh'][1].mode & 0o111 and nodes['/usr/local/bin/r36-frontend.sh'][1].mode & 0o111
+    syn = all(subprocess.run(['bash', '-n'], input=x, capture_output=True).returncode == 0 for x in (fe, rc_))
+    chk('N05 supervisor and recovery script present, executable, equal to payload, bash -n clean, supervisor has no ES fallback', bool(ok) and syn and b'emulationstation.sh' not in fe and b'R36_USE_ES' not in fe)
+    def resolve(pth, depth=0):
+        if pth in nodes:
+            if nodes[pth][1].mode & 0o170000 == 0o120000 and depth < 8:
+                t = rd(pth).decode(); t = t if t.startswith('/') else os.path.normpath(os.path.dirname(pth) + '/' + t)
+                return resolve(t, depth + 1)
+            return True
+        return False
+    PATHS = ['/usr/local/bin', '/usr/local/sbin', '/usr/bin', '/usr/sbin', '/bin', '/sbin']
+    miss = []
+    for cm in re.findall(r'<command>(.*?)</command>', cfg, re.S):
+        for seg in re.split(r';|&&|\|\|', cm):
+            tk = seg.split()
+            while tk and (tk[0] in ('sudo', 'nice', 'exec') or '=' in tk[0] or tk[0].startswith('-') or re.fullmatch(r'-?\d+', tk[0])): tk = tk[1:]
+            if not tk or tk[0].startswith('%') or '%' in tk[0]: continue
+            c = tk[0]
+            if not (resolve(c) if c.startswith('/') else any(resolve(pp + '/' + c) for pp in PATHS)): miss.append(c)
+    STOCK_MISS = {'/usr/local/bin/dragon.sh', 'love.sh'}   # also absent in the stock dArkOSen image (dragon32, love2d launchers are not shipped)
+    chk('N06 es_systems.cfg: first program of every command exists in the image (only the 2 launchers the stock image lacks may be missing)', set(miss) <= STOCK_MISS, 'missing: %s; stock lacks them too' % sorted(set(miss)))
+    need = ['/usr/bin/killall', '/usr/bin/pkill', '/usr/bin/pgrep', '/usr/bin/pidof', '/usr/bin/evtest', '/usr/bin/dialog', '/opt/inttools/gptokeyb', '/usr/local/bin/buttonmon.sh', '/usr/local/bin/finish.sh', '/usr/lib/systemd/system-sleep/volume-resume-fix']
+    chk('N07 ES-restart compat: killall/pkill/pgrep/pidof, evtest, dialog, gptokeyb, buttonmon, finish.sh, volume-resume-fix exist', all(resolve(x) for x in need), str([x for x in need if not resolve(x)]))
+    rs = rd('/opt/system/Advanced/Restore dArkOSen.sh').decode()
+    th = [p for p in nodes if re.search(r'theme ?patcher|thememaster|themegallery', p, re.I) and p.startswith(('/opt/system', '/usr/local/bin', '/opt/r36tools'))]
+    chk("N08 'Restore dArkOSen.sh' no longer copies the ES binary; no theme tool (Theme Patcher, ThemeMaster, ThemeGallery) in the image", 'emulationstation.darkosen' not in rs and '$ES/emulationstation' not in rs and not th, str(th))
+    if V3:
+        base_bytes = os.path.getsize(man['base_path'])
+        chk('N09 (leanimg3) image is not larger than leanimg2 (the first lean image is not in this lane)', os.path.getsize(img) <= base_bytes, '%d vs %d bytes (%+.0f MB)' % (os.path.getsize(img), base_bytes, (os.path.getsize(img) - base_bytes) / 1e6))
+    else:
+        base_bytes = os.path.getsize(os.path.join(d, 'leanimg.img'))
+        chk('N09 image is smaller than the first lean image', os.path.getsize(img) < base_bytes, '%d vs %d bytes (-%.0f MB)' % (os.path.getsize(img), base_bytes, (base_bytes - os.path.getsize(img)) / 1e6))
+if V3:
+    import zipfile, re as _re
+    dv = rd('/etc/debian_version').decode().strip()
+    chk('U01 Debian 13.8 (/etc/debian_version)', dv == '13.8', dv)
+    chk('U01b upgraded libc6 2.41-12+deb13u5 in dpkg status', b'Package: libc6\n' in rd('/var/lib/dpkg/status') and b'Version: 2.41-12+deb13u5' in rd('/var/lib/dpkg/status'))
+    sdl = rd('/usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0.3200.10')
+    chk('U02 SDL2 2.32.10 with KMSDRM, soname chain intact (libSDL2-2.0.so.0 -> libSDL2.so -> 2.32.10)', b'SDL-release-2.32.10' in sdl and b'KMSDRM' in sdl and link('/usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0') == '/usr/lib/aarch64-linux-gnu/libSDL2.so' and link('/usr/lib/aarch64-linux-gnu/libSDL2.so') == '/usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0.3200.10')
+    wpa = rd('/usr/sbin/wpa_supplicant')
+    chk('U03 wpa_supplicant 2.12 (+ wpa_cli, wpa_passphrase), ELF aarch64, mode 755', b'wpa_supplicant v2.12' in wpa and wpa[:4] == b'\x7fELF' and nodes['/usr/sbin/wpa_supplicant'][1].mode & 0o7777 == 0o755 and rd('/usr/sbin/wpa_cli')[:4] == b'\x7fELF' and rd('/usr/bin/wpa_passphrase')[:4] == b'\x7fELF', 'v2.12' if b'wpa_supplicant v2.12' in wpa else 'no version string')
+    chk('U04 ScummVM standalone 2026.4.0', b'2026.4.0' in rd('/opt/scummvm/scummvm'))
+    ob, o3 = rd('/opt/OpenBor/OpenBOR'), rd('/opt/OpenBor/OpenBOR.3.0')
+    chk('U05 OpenBOR 4.0 build 7533 at /opt/OpenBor/OpenBOR and 3.0 build 7142 kept as OpenBOR.3.0', b'OpenBOR v4.0 Build 7533' in ob and b'OpenBOR v3.0 Build 7142' in o3 and nodes['/opt/OpenBor/OpenBOR'][1].mode & 0o111 and nodes['/opt/OpenBor/OpenBOR.3.0'][1].mode & 0o111)
+    bad, n = [], 0
+    for arch, name in man['cores']:
+        if name in man['cores_reverted']: continue
+        zp = os.path.join(REPO, 'out/dl/cores', arch, name + '.zip')
+        dest = ('/home/ark/.config/retroarch/cores/' if arch == 'aarch64' else '/home/ark/.config/retroarch32/cores/') + name
+        n += 1
+        if hashlib.sha256(zipfile.ZipFile(zp).read(name)).hexdigest() != hashlib.sha256(rd(dest)).hexdigest(): bad.append(name)
+    chk('U06 every updated libretro core equals the buildbot file (%d cores; %d kept old: %s)' % (n, len(man['cores_reverted']), man['cores_reverted']), not bad and n > 90, str(bad[:3]))
+    chk('U07 r36-frontend.sh appends the menu log (>> /roms/r36menu-boot.log)', b'>> /roms/r36menu-boot.log' in rd('/usr/local/bin/r36-frontend.sh') and b'cp "$T/r36menu.log"' not in rd('/usr/local/bin/r36-frontend.sh'))
+    bfs, bt = B.open_default(man['base_path'], P2); bn = {p: (i, m, tr) for (p, i, m), tr in bt.walk()}
+    same = []
+    for x in ('/usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0', '/usr/lib/arm-linux-gnueabihf/libgbm.so.1.0.0', '/usr/lib/aarch64-linux-gnu/libGLESv2.so.2.1.0', '/usr/lib/arm-linux-gnueabihf/libGLESv2.so.2.1.0', '/usr/lib/aarch64-linux-gnu/libEGL.so.1.1.0', '/usr/lib/arm-linux-gnueabihf/libEGL.so.1.1.0', '/etc/security/limits.conf', '/etc/NetworkManager/NetworkManager.conf', '/etc/dnsmasq.conf', '/etc/systemd/logind.conf', '/usr/bin/sdl2-config'):
+        same.append(x in nodes and x in bn and rd(x) == bn[x][2].read_bytes(bn[x][0]))
+    chk('U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2', all(same), str([i for i, k in enumerate(same) if not k]))
+    ad, rm_ = sorted(set(nodes) - set(bn)), sorted(set(bn) - set(nodes))
+    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/roms2|/etc/udev/rules\.d/60-mali-k7\.rules)$') if V4 else None
+    odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p))]
+    chk('R01c (leanimg3) node set differs from leanimg2 only by explained paths: %d added, %d removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0)' % (len(ad), len(rm_)), not odd, str(odd[:5]))
+    junk = [p for p in nodes if p.startswith(('/usr/include/', '/usr/share/doc/', '/usr/share/man/', '/var/lib/apt/lists/', '/var/cache/apt/')) or fnmatch.fnmatchcase(p, '/usr/bin/qemu-*') or fnmatch.fnmatchcase(p, '/usr/lib/*.a')]
+    chk('U09 apt upgrade brought back none of the dropped dev/doc files (include, doc, man, qemu, .a, apt lists/cache)', not junk, str(junk[:3]))
+if V4:
+    import tarfile, io
+    sys.path.insert(0, HERE); import symcheck
+    K7 = man['k7_dir']; TGZ = K7 + '/out/kernel7/k7root.tar.gz'; CARD = K7 + '/out/kernel7/card/BOOT'
+    tf = tarfile.open(TGZ); tm = {m.name.lstrip('./'): m for m in tf.getmembers()}
+    def tar_sha(n): return hashlib.sha256(tf.extractfile(tm[n]).read()).hexdigest()
+    def sha(b): return hashlib.sha256(b).hexdigest()
+    # K01 partition layout (flash.sh accepts it)
+    mbr = open(img, 'rb').read(512)
+    pt = [struct.unpack('<II', mbr[446 + 16 * i + 8:446 + 16 * i + 16]) for i in range(2)]
+    chk('K01 layout unchanged: p1 start 32768, p2 start 237568, p2 length 6451200 sectors, image size = leanimg3', pt[0][0] == 32768 and pt[1][0] == 237568 and pt[1][1] == 6451200 and os.path.getsize(img) == 3424649216, str(pt))
+    # K02 BOOT: new kernel files equal the staged files
+    bsha = {n: mt('mtype', '::' + n) for n in ('Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini')}
+    want = {'Image': CARD + '/Image.7', 'initrd': CARD + '/initrd.7', 'rk3326-y3506.dtb': CARD + '/rk3326-y3506.dtb', 'boot.ini': os.path.join(HERE, 'boot.ini')}
+    bad = [n for n, f in want.items() if bsha[n] is None or sha(bsha[n]) != sha(open(f, 'rb').read())]
+    chk('K02 BOOT Image, initrd, rk3326-y3506.dtb equal the kernel set (sha256) and boot.ini equals tools/leanimg4/boot.ini', not bad, 'Image %s initrd %s dtb %s' % tuple(sha(bsha[n])[:12] for n in ('Image', 'initrd', 'rk3326-y3506.dtb')) if not bad else str(bad))
+    # K03 BOOT: exactly the wanted file set, no 4.4 / selector / flag files
+    top = [l.strip().lstrip(':/') for l in (mt('mdir', '-b', '::') or b'').decode().split('\n') if l.strip()]
+    HW = ['rk3326-odroidgo3-linux.dtb', 'rk3326-odroidgo2-linux.dtb', 'rk3326-odroidgo2-linux-v11.dtb', 'rk3326-anbernic-rg351v.dtb', 'rk3326-gameconsole-r33s.dtb', 'rk3326-gameforce-chi.dtb', 'rk3326-magicx-xu10.dtb', 'rk-kernel.dtb']
+    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW)
+    chk('K03 BOOT holds only: %s (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/)' % ' '.join(sorted(wantset)), {x.lower().rstrip('/') for x in top} == {x.lower() for x in wantset}, str(sorted(set(top) ^ wantset)))
+    free = (mt('mdir', '::') or b'').decode().strip().split('\n')[-1]
+    fb = int(''.join(c for c in free.split('bytes')[0] if c.isdigit()) or 0)
+    chk('K04 BOOT free space > 5 MB', fb > 5 * 1048576, free.strip())
+    ub = open(img, 'rb').read(P1)
+    ldr = open(K7 + '/out/kernel7/loader/rocknix-a-s64-32767.bin', 'rb').read()
+    ldr_ok = open(img, 'rb').read(64 * 512 + len(ldr))[64 * 512:] == ldr
+    ldr_names = all(n.encode() in ldr for n in ['logo.bmp', 'boot.ini', 'boot.scr'] + HW)
+    stockdtb = sha(open('/Users/faka/code/r36s/backup/BOOT_files/rk3326-r35s-linux.dtb', 'rb').read())
+    hw_ok = all((mt('mtype', '::' + n) is not None and sha(mt('mtype', '::' + n)) == stockdtb) for n in HW)
+    ext = (mt('mtype', '::extlinux/extlinux.conf') or b'').decode()
+    ext_ok = 'FDT /rk3326-y3506.dtb' in ext and 'INITRD /initrd' in ext and 'LINUX /Image' in ext and 'root=/dev/mmcblk0p2' in ext
+    chk('K05 ROCKNIX loader at sector 64 equals the staged loader, names logo.bmp, boot.ini, boot.scr and the 8 hardware dtbs; those 8 files equal the stock dtb; extlinux.conf boots Image/initrd/y3506 dtb from mmcblk0p2', ldr_ok and ldr_names and hw_ok and ext_ok, str((ldr_ok, ldr_names, hw_ok, ext_ok)))
+    # K06 modules
+    mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
+    chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))
+    tmods = [n for n in tm if n.startswith('usr/lib/modules/7.1.2/') and tm[n].isfile()]
+    badm = [n for n in tmods if ('/' + n) not in nodes or sha(rd('/' + n)) != tar_sha(n)]
+    chk('K07 all %d files of modules/7.1.2 present and byte-equal to the kernel set (incl. mali_kbase.ko, rocknix joypad, modules.dep/alias)' % len(tmods), not badm and len(tmods) > 300 and 'usr/lib/modules/7.1.2/mali-bifrost/mali_kbase.ko' in tm, str(badm[:3]))
+    dep = rd('/usr/lib/modules/7.1.2/modules.dep').decode()
+    chk('K08 modules.dep lists mali_kbase and the joypad modules; /etc/modules-load.d/k7.conf loads them; udev rule opens /dev/mali0', all(x in dep for x in ('mali-bifrost/mali_kbase.ko', 'rocknix-joypad/rocknix-joypad.ko', 'rocknix-joypad/rocknix-singleadc-joypad.ko')) and all(x.encode() in rd('/etc/modules-load.d/k7.conf') for x in ('mali_kbase', 'rocknix-singleadc-joypad', 'rocknix-joypad')) and b'KERNEL=="mali0", MODE="0666"' in rd('/etc/udev/rules.d/60-mali-k7.rules'))
+    fw = [n for n in tm if n.startswith('usr/lib/firmware/') and tm[n].isfile()]
+    badf = [n for n in fw if ('/' + n) not in nodes or sha(rd('/' + n)) != tar_sha(n)]
+    chk('K09 all %d firmware files of the kernel set present and byte-equal' % len(fw), not badf and len(fw) > 50, str(badf[:3]))
+    # K10 libmali g29p1 and librga stub, both arches, in the normal paths, old r13p0 gone
+    gl, bad = [], []
+    for d, a in (('/usr/lib/aarch64-linux-gnu/', 'aarch64'), ('/usr/lib/arm-linux-gnueabihf/', 'arm32')):
+        lm, rg = d + 'libmali.so.1.10.0', d + 'librga.so.2.0.0'
+        ok = lm in nodes and sha(rd(lm)) == tar_sha('usr/lib/mali7/%s/libmali.so.1.10.0' % a) and sha(rd(rg)) == sha(open(os.path.join(os.path.dirname(os.path.abspath(img)), 'rga', 'librga%s.so' % ('64' if a == 'aarch64' else '32')), 'rb').read())
+        ok = ok and nodes[lm][1].mode & 0o111 and nodes[rg][1].mode & 0o111 and link(d + 'libmali-bifrost-g31-rxp0-gbm.so') == 'libmali.so.1.10.0' and link(d + 'libMali.so') == 'libmali-bifrost-g31-rxp0-gbm.so'
+        ok = ok and all(link(d + n) == 'libMali.so' for n in ('libEGL.so.1', 'libgbm.so.1', 'libGLESv2.so.2', 'libmali.so.1', 'libGLESv3.so.3')) and link(d + 'librga.so.2') == 'librga.so.2.0.0'
+        g = rd(lm); ok = ok and b'g29p1' in g and b'r13p0' not in g and b'r13p0' not in rd(rg)
+        if not ok: bad.append(a)
+    chk('K10 libmali g29p1 (equal to the kernel set) + CPU librga (equal to out/leanimg4/rga) in /usr/lib/{aarch64-linux-gnu,arm-linux-gnueabihf}, links libEGL/libgbm/libGLESv2/libmali.so.1 -> libMali.so -> old name -> libmali.so.1.10.0, no r13p0 string', not bad, str(bad))
+    # K11 nothing of the switch design or the first-boot log is left
+    left = [p for p in nodes if p.rsplit('/', 1)[-1].startswith(('k7-', 'k7log')) or p in ('/usr/local/sbin/run7.sh', '/usr/local/sbin/k7-switch.sh') or p.startswith('/usr/lib/mali7')]
+    chk('K11 no k7-switch / k7-log units or links, no run7.sh, no k7-switch.sh, no /usr/lib/mali7 bind-mount copy', not left, str(left[:4]))
+    # K12 symbols
+    okm, lines = symcheck.run(img, man['leanimg3_path'], log=lambda *a: None)
+    chk('K12 GL/EGL/GBM/RGA symbols: every symbol an ELF (retroarch, SDL2, PPSSPP, cores, ... both arches) took from old libmali/librga is defined by g29p1 + stub. ' + ' | '.join(lines), okm)
+if stock:
+    sfs, st = B.open_default(stock, P2); sn = {p: (i, m, tr) for (p, i, m), tr in st.walk()}
+    skip = ('/etc/fstab', '/etc/emulationstation/es_systems.cfg', '/etc/systemd/system/emulationstation.service')
+    same = [p for p in man['files'] if p in sn and sn[p][1].mode & 0o170000 == 0o100000 and p in nodes and nodes[p][1].size == sn[p][1].size and p not in skip]
+    random.seed(7); smp = random.sample(same, 300)
+    badf = [p for p in smp if sn[p][2].read_bytes(sn[p][0]) != rd(p)]
+    chk('F05 300 random kept files identical to stock', not badf, str(badf[:3]))
+print('verify: %d FAIL' % fails)
+sys.exit(1 if fails else 0)
