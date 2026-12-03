@@ -39,7 +39,13 @@ boot_info() {
   { echo "uptime: $(cut -d' ' -f1 /proc/uptime) s  kernel: $(uname -r)"; echo "== aplay"; aplay -l; echo "== mixer"; amixer scontrols; amixer sget Master; echo "== mounts"; df -h /roms /roms2; echo "== wifi"; ip -br addr; lsusb
     echo "== battery"; for b in /sys/class/power_supply/*; do echo "$b: $(cat $b/capacity 2>/dev/null) $(cat $b/status 2>/dev/null)"; done
     echo "== input"; cat /proc/bus/input/devices | grep -E "^N:|^H:"; echo "== ogage"; systemctl status ogage --no-pager | head -12; journalctl -u ogage --no-pager | tail -15; echo "== failed units"; systemctl --failed --no-pager; echo "== dmesg errors"; sudo dmesg --level=err,warn | tail -40; } > "$D/boot-info.txt" 2>&1
-  grep -E 'dedupe' "$T/r36menu.log" > "$D/dedupe.txt" 2>/dev/null; sync
+  grep -E 'dedupe' "$T/r36menu.log" > "$D/dedupe.txt" 2>/dev/null
+  { echo "== cards"; lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT; echo "== roms2.mount"; systemctl status roms2.mount --no-pager 2>&1 | head -8
+    echo "== mmc and exfat"; sudo dmesg | grep -iE 'mmc|exfat' | tail -30; } >> "$D/boot-info.txt" 2>&1
+  # crash log of the boot before (kernel panic or oops, kept in RAM by ramoops; systemd-pstore moves it to /var/lib/systemd/pstore)
+  P=$(sudo find /sys/fs/pstore /var/lib/systemd/pstore -type f 2>/dev/null)
+  if [ -n "$P" ]; then C=$D/crash-$(date +%m%d-%H%M%S); mkdir -p "$C"; for f in $P; do sudo cat "$f" > "$C/$(basename "$f")"; sudo rm -f "$f"; done; echo "crash log saved: $C" >> "$D/boot-info.txt"; fi
+  sync
 }
 [ -z "${R36_TMPDIR:-}" ] && { boot_info & }
 

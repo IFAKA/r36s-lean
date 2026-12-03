@@ -74,6 +74,7 @@ def main():
     # ---- rootfs
     dtbb = open(os.path.join(card, 'rk3326-y3506.dtb'), 'rb').read()
     assert b'simple-audio-amplifier' in dtbb and b'spk-amp-hog' not in dtbb, 'dtb: speaker amp must follow the sound path, not a hog'
+    assert b'ramoops' in dtbb, 'dtb: crash log (ramoops) must be in the dtb'
     env = {'TAR_SHA256': sh(tgz)}
     # librga on the CPU (RetroArch copies every frame with c_RkRgaBlit; there is no /dev/rga on kernel 7)
     rgad = os.path.join(d, 'rga'); os.makedirs(rgad, exist_ok=True)
@@ -87,7 +88,7 @@ def main():
     rc = vmrun.run_job(os.path.join(d, 'vm'), job, disks=[(tmp, P2, win)], routes=routes, mem_mb=4096, cpus=4, log=logf, timeout=3600)
     txt = open(logf, 'rb').read().decode(errors='replace')
     log('VM rc', rc, 'log', logf)
-    assert 'JOB-OK' in txt and 'MOUNT-FAIL' not in txt and 'TAR-RC 0' in txt and 'CHECK-RC 0' in txt and 'TAR-MISMATCH' not in txt and txt.count('RGA-OK') == 2 and 'NOLOADPIC' in txt and 'No space' not in txt, 'VM job failed, see ' + logf
+    assert 'JOB-OK' in txt and 'MOUNT-FAIL' not in txt and 'TAR-RC 0' in txt and 'CHECK-RC 0' in txt and 'TAR-MISMATCH' not in txt and txt.count('RGA-OK') == 2 and 'NOLOADPIC' in txt and 'ROMS2: 1 0' in txt and 'No space' not in txt, 'VM job failed, see ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(a.base)
     os.replace(tmp, img)
     om = json.load(gzip.open(os.path.join(os.path.dirname(a.base), 'manifest2.json.gz'), 'rt'))
