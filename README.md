@@ -18,4 +18,4 @@ Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, ba
 ## Ideas open for others
 Replace systemd with a small init, smaller rootfs, Wi-Fi/battery without polling scripts, menu RAM and frame time on device.
 
-Licence: see LICENSE (to be set by the owner).
+Licence: MIT (see LICENSE). `stb_image.h` and `font8x8_basic.h` are public domain.
