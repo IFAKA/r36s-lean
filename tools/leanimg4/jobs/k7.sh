@@ -108,7 +108,7 @@ EOT
 # .IMAGEDELAYTIME (2 s) in the foreground before every game; the menu shows the launch itself
 rm -f /m/home/ark/.config/.GameLoadingIModePIC /m/home/ark/.config/.GameLoadingIModeGIF /m/home/ark/.config/.GameLoadingIModeVID /m/home/ark/.config/.GameLoadingIModeASCII && echo NOLOADPIC
 cat > /m/etc/udev/rules.d/60-mali-k7.rules <<'EOT'
-KERNEL=="mali0", MODE="0666"
+KERNEL=="mali0", MODE="0666", RUN+="/bin/sh -c 'echo always_on > /sys/devices/platform/ff400000.gpu/power_policy'"
 SUBSYSTEM=="dma_heap", MODE="0666"
 EOT
 # games card 2 (label ROMS): mounted on /roms2 whenever it shows up, boot never waits for it (nofail). The old
@@ -130,7 +130,7 @@ ExecStart=-/usr/bin/pkill -USR1 -x emulationstation
 WantedBy=roms2.mount
 EOT
 mkdir -p /m/etc/systemd/system/roms2.mount.wants && ln -sf ../r36-roms2-rescan.service /m/etc/systemd/system/roms2.mount.wants/r36-roms2-rescan.service
-chmod 644 /m/etc/udev/rules.d/61-r36-roms2.rules /m/etc/systemd/system/r36-roms2-rescan.service; echo "ROMS2: $(grep -c ' /roms2 ' /m/etc/fstab) $(grep -c device-timeout=3 /m/etc/fstab)"
+chmod 644 /m/etc/udev/rules.d/61-r36-roms2.rules /m/etc/systemd/system/r36-roms2-rescan.service; echo "MALIPOL: $(grep -c always_on /m/etc/udev/rules.d/60-mali-k7.rules)"; echo "ROMS2: $(grep -c ' /roms2 ' /m/etc/fstab) $(grep -c device-timeout=3 /m/etc/fstab)"
 printf 'blacklist panfrost\ninstall panfrost /bin/false\n' > /m/etc/modprobe.d/nopanfrost.conf; chmod 644 /m/etc/modprobe.d/nopanfrost.conf; chown 0:0 /m/etc/modprobe.d/nopanfrost.conf
 chmod 644 /m/etc/modules-load.d/k7.conf /m/etc/udev/rules.d/60-mali-k7.rules; chown 0:0 /m/etc/modules-load.d/k7.conf /m/etc/udev/rules.d/60-mali-k7.rules
 grep -c "rocknix-joypad/rocknix-joypad.ko\|mali-bifrost/mali_kbase.ko\|rocknix-singleadc" /m/usr/lib/modules/7.1.2/modules.dep

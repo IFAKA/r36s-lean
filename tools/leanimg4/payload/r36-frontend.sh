@@ -18,6 +18,8 @@ CMD_REBOOT=${R36_CMD_REBOOT:-sudo systemctl reboot}
 export SDL_ASSERT=always_ignore SDL_VIDEO_EGL_DRIVER=libEGL.so XDG_RUNTIME_DIR=/run/user/$(id -u)/
 LOG=$T/r36-frontend.log
 log() { echo "$(date +%T) $*" >> "$LOG" 2>/dev/null; }
+# GPU stays powered: a game exiting made kbase power the GPU back on and the first register write raised an SError, panic (crash log 2026-12-03)
+[ -e /sys/devices/platform/ff400000.gpu/power_policy ] && echo always_on | sudo tee /sys/devices/platform/ff400000.gpu/power_policy >/dev/null 2>&1
 # Keep the evidence when the recovery menu opens: /tmp is lost at power off. Files go to /roms/r36-debug on the games card.
 save_debug() {
   D=/roms/r36-debug; mkdir -p "$D" 2>/dev/null || return 0
@@ -41,7 +43,7 @@ boot_info() {
     echo "== input"; cat /proc/bus/input/devices | grep -E "^N:|^H:"; echo "== ogage"; systemctl status ogage --no-pager | head -12; journalctl -u ogage --no-pager | tail -15; echo "== failed units"; systemctl --failed --no-pager; echo "== dmesg errors"; sudo dmesg --level=err,warn | tail -40; } > "$D/boot-info.txt" 2>&1
   grep -E 'dedupe' "$T/r36menu.log" > "$D/dedupe.txt" 2>/dev/null
   { echo "== cards"; lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT; echo "== roms2.mount"; systemctl status roms2.mount --no-pager 2>&1 | head -8
-    echo "== mmc and exfat"; sudo dmesg | grep -iE 'mmc|exfat' | tail -30; } >> "$D/boot-info.txt" 2>&1
+    echo "== gpu power_policy"; cat /sys/devices/platform/ff400000.gpu/power_policy; echo "== mmc and exfat"; sudo dmesg | grep -iE 'mmc|exfat' | tail -30; } >> "$D/boot-info.txt" 2>&1
   # crash log of the boot before (kernel panic or oops, kept in RAM by ramoops; systemd-pstore moves it to /var/lib/systemd/pstore)
   P=$(sudo find /sys/fs/pstore /var/lib/systemd/pstore -type f 2>/dev/null)
   if [ -n "$P" ]; then C=$D/crash-$(date +%m%d-%H%M%S); mkdir -p "$C"; for f in $P; do sudo cat "$f" > "$C/$(basename "$f")"; sudo rm -f "$f"; done; echo "crash log saved: $C" >> "$D/boot-info.txt"; fi

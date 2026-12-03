@@ -7,7 +7,7 @@ The job sees disks as /dev/vda, /dev/vdb... and host as http://10.0.2.2:PORT. It
 """
 import http.server, io, os, socketserver, subprocess, sys, tarfile, threading, time, urllib.request
 
-ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/latest-stable'
+ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.25'  # pinned: latest-stable served an index and packages of two releases
 NETBOOT = ALPINE + '/releases/aarch64/netboot/'
 PORT = int(os.environ.get('R36_VMPORT', '8123'))
 

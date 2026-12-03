@@ -43,7 +43,7 @@ def main():
     card = os.path.join(a.k7, 'out/kernel7/card/BOOT'); tgz = os.path.join(a.k7, 'out/kernel7/k7root.tar.gz')
     d = os.path.join(OUT, 'leanimg4'); img = os.path.join(d, 'leanimg4.img'); tmp = img + '.part'
     free = shutil.disk_usage('/').free / 2**30
-    log('free disk %.2f GiB' % free); assert free > 12.8, 'not enough free disk (another session needs 12.5)'
+    log('free disk %.2f GiB' % free); assert free > float(os.environ.get('LEAN_MIN_FREE_GB', '12.8')), 'not enough free disk (another session needs 12.5)'
     fs0 = B.Btrfs(a.base, P2); win = fs0.total_bytes
     assert win == 6451200 * 512, win
     if os.path.exists(tmp): os.remove(tmp)
@@ -88,7 +88,7 @@ def main():
     rc = vmrun.run_job(os.path.join(d, 'vm'), job, disks=[(tmp, P2, win)], routes=routes, mem_mb=4096, cpus=4, log=logf, timeout=3600)
     txt = open(logf, 'rb').read().decode(errors='replace')
     log('VM rc', rc, 'log', logf)
-    assert 'JOB-OK' in txt and 'MOUNT-FAIL' not in txt and 'TAR-RC 0' in txt and 'CHECK-RC 0' in txt and 'TAR-MISMATCH' not in txt and txt.count('RGA-OK') == 2 and 'NOLOADPIC' in txt and 'ROMS2: 1 0' in txt and 'No space' not in txt, 'VM job failed, see ' + logf
+    assert 'JOB-OK' in txt and 'MOUNT-FAIL' not in txt and 'TAR-RC 0' in txt and 'CHECK-RC 0' in txt and 'TAR-MISMATCH' not in txt and txt.count('RGA-OK') == 2 and 'NOLOADPIC' in txt and 'ROMS2: 1 0' in txt and 'MALIPOL: 1' in txt and 'No space' not in txt, 'VM job failed, see ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(a.base)
     os.replace(tmp, img)
     om = json.load(gzip.open(os.path.join(os.path.dirname(a.base), 'manifest2.json.gz'), 'rt'))
