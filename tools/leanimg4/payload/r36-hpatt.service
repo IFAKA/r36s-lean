@@ -1,0 +1,8 @@
+[Unit]
+Description=R36 headphone anti-pop stage on, -15 dB (less hiss)
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/r36-hpatt.sh
+Nice=10
+[Install]
+WantedBy=multi-user.target
