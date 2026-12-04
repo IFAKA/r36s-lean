@@ -205,6 +205,15 @@ def main():
     ms = re.search(r'heartbeat \{[^}]*?gpios = <(0x[0-9a-f]+) (0x[0-9a-f]+) (0x[0-9a-f]+)>', sdts); assert ms
     m = re.search(r'(blue_led: led-0 \{.*?gpios = )<[^>]*>', dts, re.S); assert m
     dts = dts.replace(m.group(0), m.group(1) + gp(sb[ms.group(1)], int(ms.group(2), 16), int(ms.group(3), 16)), 1)
+    # status LEDs (owner 2026-12-04). LED A (blue, gpio0 pin 1): on from the kernel start, scripts turn it off when the menu is up and on again
+    # at shutdown; retain-state-shutdown (drivers/leds/leds-gpio.c) keeps it on through the driver's shutdown hook, which otherwise sets it off.
+    # LED B (power, gpio2 pin 13 = stock gpio77, on from hardware at power-on) becomes a normal LED class device r36:power so the low-battery
+    # script can drive it by sysfs (the old /sys/class/gpio/gpio77 does not exist on kernel 7). gpio2 pin 13 is used only by the disabled pwm2 pinctrl group.
+    old = '\t\t\tlinux,default-trigger = "heartbeat";\n'
+    assert dts.count('heartbeat') == 1 and dts.count(old) == 1
+    dts = dts.replace(old, '\t\t\tlabel = "r36:status";\n\t\t\tdefault-state = "on";\n\t\t\tretain-state-shutdown;\n', 1)
+    m = re.search(r'blue_led: led-0 \{[^}]*\};\n', dts); assert m
+    dts = dts[:m.end()] + '\n\t\tpower_led: led-1 {\n\t\t\tgpios = ' + gp(2, 13, 0) + ';\n\t\t\tlabel = "r36:power";\n\t\t\tdefault-state = "on";\n\t\t};\n' + dts[m.end():]
     # pinctrl groups: name exactly the pins now used (pull-up bias phandle as in the ROCKNIX groups)
     def pins_of(t):
         return sorted(set((nb[mm.group(1)], int(mm.group(2), 16)) for mm in re.finditer(r'(?:\t\t\tgpios|\t\tsw\d+ \{\s*gpios) = <(0x[0-9a-f]+) (0x[0-9a-f]+) 0x[0-9a-f]+>', t)))
@@ -261,6 +270,17 @@ def main():
     #     That path only runs when the GPU was powered off while idle; always_on keeps it powered from probe on.
     assert dts.count('power_policy = "coarse_demand";') == 1
     dts = dts.replace('power_policy = "coarse_demand";', 'power_policy = "always_on";')
+    # 14. No constant beep (owner tests 2026-12-04, device logs boot-5..15): the beep lasts exactly while the PMIC OTG_SWITCH is on. Two things keep it on:
+    #     regulator-boot-on (the kernel switches it on at probe) and usb20_otg's vbus-supply (dwc2 enables it in host init, any role). Without a user the
+    #     kernel's 30 s cleanup switches it off (boot-14: beep ended at ~31 s). Here both are dropped, so it is never switched on by the kernel.
+    #     A regulator-output node gives sysfs control (echo 1 > .../state powers the OTG port for a USB Wi-Fi stick, echo 0 turns it off).
+    i = dts.index('\tusb20_otg: usb@ff300000 {'); j = dts.index('\n\t};', i)
+    assert dts[i:j].count('vbus-supply = <') == 1
+    dts = dts[:i] + re.sub(r'\t\tvbus-supply = <[^>]*>;\n', '', dts[i:j]) + dts[j:]
+    m = re.search(r'otg_switch: OTG_SWITCH \{(.*?)\};', dts, re.S); assert m and m.group(1).count('regulator-boot-on;') == 1
+    ph = re.search(r'phandle = <(0x[0-9a-f]+)>', m.group(1)).group(1)
+    dts = dts[:m.start(1)] + m.group(1).replace('\t\t\t\t\tregulator-boot-on;\n', '') + dts[m.end(1):]
+    k = dts.rindex('};'); dts = dts[:k] + '\totg-vbus-ctl {\n\t\tcompatible = "regulator-output";\n\t\tvout-supply = <%s>;\n\t};\n' % ph + dts[k:]
     open(out + '.dts', 'w').write(dts)
     r = subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', out, out + '.dts'], capture_output=True, text=True)
     if r.returncode: print(r.stderr); sys.exit(1)

@@ -1,0 +1,7 @@
+[Unit]
+Description=R36 speaker noise ladder (diagnostic, one run)
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/r36-noiseab.sh
+[Install]
+WantedBy=multi-user.target

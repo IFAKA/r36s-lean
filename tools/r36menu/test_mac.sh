@@ -60,3 +60,78 @@ R36_INJECT="800:ret,1500:bs,2200:ret,2900:bs,3000:ret,3050:bs,3100:ret,3150:bs,3
 echo "=== scenario 4: idle-time key presses"; grep -E "^(transition|slide)" "$O4/test.log"
 bad=$(grep -E "^transition.*started" "$O4/test.log" | sed -E 's/.*age=([0-9]+)ms.*/\1/' | awk '$1>20' | wc -l | tr -d ' '); echo "transitions started with stale time (age>20ms): $bad"
 python3 "$D/ppm2png.py" "$O3"/*.ppm "$O2"/*.ppm "$O"/*.ppm
+BIN=${R36_BIN:-$D/out/r36menu_mac}
+# ---- scenario 5: buttons held when the menu opens must not act until released (Start+Select that quit a port made the new menu quit)
+O5="$O/s5"; mkdir -p "$O5/tmp"; cp -R "$D/testdata/roms" "$O5/roms"; cp -R "$D/testdata/roms2" "$O5/roms2"
+unset R36_SCRIPT R36_SCRIPT_I; export R36_ROOT="$O5/roms" R36_ROOT2="$O5/roms2" R36_TMPDIR="$O5/tmp"
+fail5=0
+# 5a: held per the start state (R36_HELD): presses at 600 ms are stale, release at 1200, a fresh Start+Select at 1600 exits
+R36_LOG="$O5/a.log" R36_HELD=12,13 R36_INJECT="600:jd12,650:jd13,1200:ju12,1250:ju13,1600:jd12,1650:jd13" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
+# 5b: SDL reports the held buttons as fresh presses right after the pad opens (first 250 ms): same result
+R36_LOG="$O5/b.log" R36_INJECT="100:jd12,120:jd13,900:ju12,950:ju13,1400:jd12,1450:jd13" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
+# 5c: control, nothing held: a Start+Select press at 600 ms exits at once
+R36_LOG="$O5/c.log" R36_INJECT="600:jd12,650:jd13,3000:q" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
+for c in a b; do
+  n=$(grep -c 'exit: Start+Select' "$O5/$c.log"); ig=$(grep -c 'ignored (held before' "$O5/$c.log")
+  first_ms=$(awk '/exit: Start\+Select/{print $1; exit}' "$O5/$c.log")
+  echo "scenario 5$c: ignored=$ig exits=$n (want ignored>=2, exits=1)"; { [ "$ig" -ge 2 ] && [ "$n" -eq 1 ]; } || fail5=1
+done
+n=$(grep -c 'exit: Start+Select' "$O5/c.log"); echo "scenario 5c: exits=$n (want 1)"; [ "$n" -eq 1 ] || fail5=1
+echo "=== scenario 5 held-at-start: $([ $fail5 = 0 ] && echo PASS || echo FAIL)"; grep -E "held at start|treated as held|ignored|exit:|joybtn" "$O5/a.log" "$O5/b.log" | head -30
+[ $fail5 = 0 ]
+# ---- scenario 6: a game with no picture must not show the previous game's picture (item 0 has art, items 1 and 2 have none)
+O6="$O/s6"; mkdir -p "$O6/tmp"; cp -R "$D/testdata/roms" "$O6/roms"; cp -R "$D/testdata/roms2" "$O6/roms2"
+unset R36_SCRIPT R36_SCRIPT_I; export R36_ROOT="$O6/roms" R36_ROOT2="$O6/roms2" R36_LOG="$O6/test.log" R36_TMPDIR="$O6/tmp"
+R36_SCRIPT="w700,a,w900,s$O6/1_art.ppm,d,w900,s$O6/2_noart_after_art.ppm,d,w900,s$O6/3_noart.ppm,q" "$BIN" > /dev/null 2>&1 || true
+python3 "$D/ppm2png.py" "$O6"/*.ppm > /dev/null 2>&1 || true
+fail6=$(python3 - "$O6" <<'PY'
+import sys
+def box(f):  # art box 424,64 200x200
+    d=open(f,'rb').read(); i=0; n=0
+    while n<3:
+        i=d.index(b'\n',i)+1; n+=1
+    px=d[i:]; return [px[((64+y)*640+424+x)*3:((64+y)*640+424+x)*3+3] for y in range(0,200,4) for x in range(0,200,4)]
+o=sys.argv[1]; a=box(o+'/1_art.ppm'); b=box(o+'/2_noart_after_art.ppm'); c=box(o+'/3_noart.ppm')
+bg=len(set(c))
+print('art box distinct colours: with art %d, no-art after art %d, no-art %d' % (len(set(a)),len(set(b)),bg), file=sys.stderr)
+print(0 if (len(set(a))>50 and len(set(b))<=4 and len(set(c))<=4) else 1)  # empty box = background only
+PY
+)
+echo "=== scenario 6 no stale picture: $([ "$fail6" = 0 ] && echo PASS || echo FAIL)"; grep -E "art:" "$O6/test.log" | head
+# ---- scenario 7: in a games list the d-pad left/right (keys, pad buttons 10/11) do nothing; shoulder L/R still switch system; sound device closes when idle
+O7="$O/s7"; mkdir -p "$O7/tmp"; cp -R "$D/testdata/roms" "$O7/roms"; cp -R "$D/testdata/roms2" "$O7/roms2"
+export R36_ROOT="$O7/roms" R36_ROOT2="$O7/roms2" R36_LOG="$O7/test.log" R36_TMPDIR="$O7/tmp"
+R36_INJECT="800:ret,1500:left,1700:right,1900:jd10,2100:jd11,2600:r,3200:q" "$BIN" > /dev/null 2>&1 || true
+sk=$(grep -c "transition: kind=lr.*skipped reason=arrow-in-games-list" "$O7/test.log"); st=$(grep -c "transition: kind=lr.*started" "$O7/test.log")
+echo "scenario 7 left/right in games list: skipped=$sk (want 4), system switches started=$st (want 1, from the shoulder button)"
+fail7=0; { [ "$sk" -eq 4 ] && [ "$st" -eq 1 ]; } || fail7=1
+echo "=== scenario 7 left/right: $([ $fail7 = 0 ] && echo PASS || echo FAIL)"
+# ---- scenario 8: the audio device is open only while a sound plays, and closed again while the menu sits idle (SDL dummy audio driver)
+O8="$O/s8"; mkdir -p "$O8/tmp"; cp -R "$D/testdata/roms" "$O8/roms"; cp -R "$D/testdata/roms2" "$O8/roms2"
+export R36_ROOT="$O8/roms" R36_ROOT2="$O8/roms2" R36_LOG="$O8/test.log" R36_TMPDIR="$O8/tmp"
+env -u R36_NOSOUND SDL_AUDIODRIVER=dummy R36_INJECT="800:down,6000:q" "$BIN" > /dev/null 2>&1 || true
+op=$(grep -c "sound: device opened" "$O8/test.log"); cl=$(grep -c "sound: device closed (idle)" "$O8/test.log")
+echo "scenario 8 audio: opened=$op closed_while_idle=$cl (want 1 and 1, close before the 6 s end)"
+fail8=0; { [ "$op" -ge 1 ] && [ "$cl" -eq "$op" ]; } || fail8=1
+echo "=== scenario 8 audio idle close: $([ $fail8 = 0 ] && echo PASS || echo FAIL)"
+# scenario 8b: the opt-out file <roms>/r36-sound-off keeps the audio device closed
+touch "$O8/roms/r36-sound-off"; rm -f "$O8/test.log"
+env -u R36_NOSOUND SDL_AUDIODRIVER=dummy R36_INJECT="800:down,2500:q" "$BIN" > /dev/null 2>&1 || true
+op8b=$(grep -c "sound: device opened" "$O8/test.log" || true); of8b=$(grep -c "sound: off (file" "$O8/test.log"); rm -f "$O8/roms/r36-sound-off"
+echo "scenario 8b opt-out file: opened=$op8b off_logged=$of8b (want 0 and 1)"
+fail8b=0; { [ "$op8b" -eq 0 ] && [ "$of8b" -eq 1 ]; } || fail8b=1
+echo "=== scenario 8b sound opt-out file: $([ $fail8b = 0 ] && echo PASS || echo FAIL)"
+# ---- scenario 9: status light. LED file starts at 0 (menu up). Start > Shut down (first row) writes 1 before the power-off command; Start > Reboot (second row) the same; the es-shutdown flag at start too.
+fail9=0
+for w in off reboot flag; do
+  O9="$O/s9$w"; mkdir -p "$O9/tmp"; cp -R "$D/testdata/roms" "$O9/roms"; cp -R "$D/testdata/roms2" "$O9/roms2"; echo 0 > "$O9/led"; : > "$O9/cmd.txt"
+  export R36_ROOT="$O9/roms" R36_ROOT2="$O9/roms2" R36_LOG="$O9/test.log" R36_TMPDIR="$O9/tmp" R36_LED="$O9/led" R36_GAMELOG="$O9/game.log" R36_CMD_OFF="cat $O9/led >> $O9/cmd.txt; echo off >> $O9/cmd.txt" R36_CMD_REBOOT="cat $O9/led >> $O9/cmd.txt; echo reboot >> $O9/cmd.txt"
+  case $w in off) R36_SCRIPT="w700,t,w500,a,w2500,q" "$BIN" > /dev/null 2>&1 || true ;;
+             reboot) R36_SCRIPT="w700,t,w500,d,a,w2500,q" "$BIN" > /dev/null 2>&1 || true ;;
+             flag) touch "$O9/tmp/es-shutdown"; "$BIN" > /dev/null 2>&1 || true ;; esac
+  got="$(tr '\n' ' ' < "$O9/cmd.txt")"; want="1 $([ $w = reboot ] && echo reboot || echo off) "
+  echo "scenario 9 $w: led before command + command = [$got] want [$want]; led file now $(cat "$O9/led")"
+  [ "$got" = "$want" ] || fail9=1
+done
+echo "=== scenario 9 status light: $([ $fail9 = 0 ] && echo PASS || echo FAIL)"
+[ "$fail6$fail7$fail8$fail8b$fail9" = 00000 ]
