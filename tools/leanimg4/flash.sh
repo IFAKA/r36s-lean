@@ -38,15 +38,23 @@ echo
 echo "This writes the loader, BOOT (p1) and the root filesystem (p2) of /dev/$D. Games and saves on p3 stay."
 echo "Lost: Wi-Fi settings and ES/RetroArch/PPSSPP settings in /home/ark on p2."
 printf 'Type YES to continue: '; read -r A; [ "$A" = YES ] || { echo cancelled; exit 1; }
-diskutil unmountDisk "/dev/$D" || true
-echo "write loader (sectors 64-32767)"; dd if="$IMG" of="/dev/r$D" bs=512 iseek=64 oseek=64 count=32704 2>&1 | tail -1
-echo "write p1"; dd if="$IMG" of="/dev/r$D" bs=1m iseek=$(( P1 / 2048 )) oseek=$(( P1 / 2048 )) count=$(( P1N / 2048 )) 2>&1 | tail -1
+# macOS mounts BOOT and EASYROMS again by itself while a write runs (seen 2026-12-04: "dd: /dev/rdisk4: Resource busy" after the loader),
+# so unmount right before every write and retry a busy disk.
+wr() { local t; for t in 1 2 3 4 5; do
+    diskutil unmountDisk force "/dev/$D" >/dev/null 2>&1 || true
+    if dd if="$IMG" of="/dev/r$D" "$@" 2>/tmp/flash.dd; then tail -1 /tmp/flash.dd; return 0; fi
+    grep -q 'Resource busy' /tmp/flash.dd || { cat /tmp/flash.dd; return 1; }
+    echo "  disk busy (macOS mounted it again), try $t of 5"; sleep 2
+  done; cat /tmp/flash.dd; return 1; }
+echo "write loader (sectors 64-32767)"; wr bs=32k iseek=1 oseek=1 count=511
+echo "write p1"; wr bs=1m iseek=$(( P1 / 2048 )) oseek=$(( P1 / 2048 )) count=$(( P1N / 2048 ))
 echo "write p2 ($(( FSSEC / 2048 )) MiB)"
-dd if="$IMG" of="/dev/r$D" bs=1m iseek=$(( P2 / 2048 )) oseek=$(( P2 / 2048 )) 2>&1 | tail -1
+wr bs=1m iseek=$(( P2 / 2048 )) oseek=$(( P2 / 2048 ))
 sync
 echo "verify p2"
-A="$(dd if="$IMG" bs=1m iseek=$(( P2 / 2048 )) 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+( dd if="$IMG" bs=1m iseek=$(( P2 / 2048 )) 2>/dev/null | shasum -a 256 | cut -d' ' -f1 > /tmp/flash.sha.img ) &
 B="$(dd if=/dev/r$D bs=1m iseek=$(( P2 / 2048 )) count=$(( (FSSEC + 2047) / 2048 )) 2>/dev/null | head -c $(( FSSEC * 512 )) | shasum -a 256 | cut -d' ' -f1)"
+wait; A="$(cat /tmp/flash.sha.img)"
 [ "$A" = "$B" ] && echo "p2 OK $A" || { echo "p2 MISMATCH"; exit 4; }
 LA="$(dd if="$IMG" bs=512 iseek=64 count=32704 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
 LB="$(dd if=/dev/r$D bs=512 iseek=64 count=32704 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"

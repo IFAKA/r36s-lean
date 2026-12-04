@@ -42,6 +42,11 @@ done
 ls -l /m/usr/lib/aarch64-linux-gnu/libmali* /m/usr/lib/aarch64-linux-gnu/libMali* /m/usr/lib/aarch64-linux-gnu/librga* /m/usr/lib/arm-linux-gnueabihf/libmali* /m/usr/lib/arm-linux-gnueabihf/librga* 2>&1 | grep -v "\.p$"
 # --- supervisor: this lane's r36-frontend.sh (saves logs to /roms/r36-debug when the recovery menu opens); overwrite in place keeps mode and owner
 wget -q -O /tmp/fe.sh $H/x/r36-frontend.sh && cat /tmp/fe.sh > /m/usr/local/bin/r36-frontend.sh && echo FRONTEND-OK
+# --- speaker path evidence: dump script (used by the front end samples) and an early unit that records the state in the first seconds of userspace
+wget -q -O /tmp/ad.sh $H/x/r36-audio-dump.sh && cat /tmp/ad.sh > /m/usr/local/bin/r36-audio-dump.sh && chmod 755 /m/usr/local/bin/r36-audio-dump.sh && chown 0:0 /m/usr/local/bin/r36-audio-dump.sh
+wget -q -O /m/etc/systemd/system/r36-early-audio.service $H/x/r36-early-audio.service && chmod 644 /m/etc/systemd/system/r36-early-audio.service && chown 0:0 /m/etc/systemd/system/r36-early-audio.service
+mkdir -p /m/etc/systemd/system/sysinit.target.wants && ln -sf ../r36-early-audio.service /m/etc/systemd/system/sysinit.target.wants/r36-early-audio.service
+echo "EARLYAUDIO: $(grep -c r36-audio-dump /m/etc/systemd/system/r36-early-audio.service) $(ls /m/etc/systemd/system/sysinit.target.wants/r36-early-audio.service | wc -l)"
 # --- menu binary (overwrite in place keeps mode, owner and links)
 wget -q -O /tmp/menu.bin $H/x/r36menu-v1 && cat /tmp/menu.bin > /m/usr/bin/emulationstation/emulationstation && echo MENU-OK $(sha256sum /m/usr/bin/emulationstation/emulationstation | cut -c1-16)
 # --- kernel 7 rk817 mixer: control is "Master" (4.4 had "Playback"); fix the dArkOS scripts and the ogage hotkey daemon
@@ -131,6 +136,59 @@ WantedBy=roms2.mount
 EOT
 mkdir -p /m/etc/systemd/system/roms2.mount.wants && ln -sf ../r36-roms2-rescan.service /m/etc/systemd/system/roms2.mount.wants/r36-roms2-rescan.service
 chmod 644 /m/etc/udev/rules.d/61-r36-roms2.rules /m/etc/systemd/system/r36-roms2-rescan.service; echo "MALIPOL: $(grep -c always_on /m/etc/udev/rules.d/60-mali-k7.rules)"; echo "ROMS2: $(grep -c ' /roms2 ' /m/etc/fstab) $(grep -c device-timeout=3 /m/etc/fstab)"
+# --- status light (owner 2026-12-04). LED A r36:status (dtb default on; menu script turns it off, shutdown paths turn it on), LED B r36:power (battery light).
+# udev: brightness files of our LEDs writable for the ark user. r36-led-on.service covers the power-button path (poweroff, reboot, halt).
+# fix-power-led (exported gpio77 on kernel 4.4) is removed: the pin is the r36:power LED now. batt_led.service keeps its unit; its script no longer crashes.
+wget -q -O /tmp/bid $H/x/r36-build-id && cat /tmp/bid > /m/etc/r36-build-id && chmod 644 /m/etc/r36-build-id && echo BUILDID-OK
+wget -q -O /tmp/batt.py $H/x/batt_life_warning.py && cat /tmp/batt.py > /m/usr/local/bin/batt_life_warning.py && chmod 755 /m/usr/local/bin/batt_life_warning.py && echo BATTLED-OK
+# batt_led.service (stock unit: root, ExecStart=/usr/local/bin/batt_life_warning.py, WantedBy=multi-user.target, Restart=always) starts late; LED B is on from the dtb default until then. The drop-in
+# orders it before basic.target without the default dependencies, so the light goes off within the first seconds of userspace.
+mkdir -p /m/etc/systemd/system/batt_led.service.d
+printf '[Unit]\nDefaultDependencies=no\nBefore=basic.target\nConflicts=shutdown.target\nBefore=shutdown.target\n' > /m/etc/systemd/system/batt_led.service.d/early.conf
+chmod 644 /m/etc/systemd/system/batt_led.service.d/early.conf; chown 0:0 /m/etc/systemd/system/batt_led.service.d/early.conf
+echo "BATTLED-UNIT: $(grep -c '^ExecStart=/usr/local/bin/batt_life_warning.py' /m/etc/systemd/system/batt_led.service) $(grep -c '^User=' /m/etc/systemd/system/batt_led.service) $(ls -l /m/usr/local/bin/batt_life_warning.py | cut -c1-10)"
+wget -q -O /tmp/rec.sh $H/x/r36-recovery.sh && cat /tmp/rec.sh > /m/usr/local/bin/r36-recovery.sh && echo RECOVERY-OK
+rm -f /m/etc/systemd/system/fix-power-led.service /m/etc/systemd/system/multi-user.target.wants/fix-power-led.service /m/usr/local/bin/fix_power_led
+printf 'ACTION=="add", SUBSYSTEM=="leds", KERNEL=="r36:*", RUN+="/bin/chmod 0666 /sys%%p/brightness"\n' > /m/etc/udev/rules.d/62-r36-led.rules
+cat > /m/etc/systemd/system/r36-led-on.service <<'EOT'
+[Unit]
+Description=Status light on while the console shuts down or reboots
+DefaultDependencies=no
+Before=shutdown.target umount.target
+
+[Service]
+Type=oneshot
+ExecStart=-/bin/sh -c 'echo 1 > /sys/class/leds/r36:status/brightness'
+
+[Install]
+WantedBy=poweroff.target reboot.target halt.target
+EOT
+for T in poweroff reboot halt; do mkdir -p /m/etc/systemd/system/$T.target.wants && ln -sf ../r36-led-on.service /m/etc/systemd/system/$T.target.wants/r36-led-on.service; done
+chmod 644 /m/etc/udev/rules.d/62-r36-led.rules /m/etc/systemd/system/r36-led-on.service; chown 0:0 /m/etc/udev/rules.d/62-r36-led.rules /m/etc/systemd/system/r36-led-on.service
+echo "STATUSLED: $(grep -c r36:status /m/etc/systemd/system/r36-led-on.service) $(ls /m/etc/systemd/system/*.target.wants/r36-led-on.service | wc -l) $(ls /m/etc/systemd/system/fix-power-led.service 2>/dev/null | wc -l)"
+# --- parity audit (owner 2026-12-04): units and tools that assumed kernel 4.4
+# 351mp.service: ExecStart /usr/local/bin/fix_power_led was removed above, so the unit failed before checkbrightonboot (brightness < 2 -> 45) ran. Drop that line; the "-" lets one failing helper not stop the next.
+sed -i '/fix_power_led/d; s|^ExecStart=/|ExecStart=-/|' /m/etc/systemd/system/351mp.service
+# dmc-governor.service: the dtb has no dmc node, its last command is a failing test ([ -w node ] && echo), so the unit fails; gpu-freq.service ends the same way when its node is missing.
+rm -f /m/etc/systemd/system/dmc-governor.service /m/etc/systemd/system/multi-user.target.wants/dmc-governor.service
+sed -i "/^ExecStart=/ s/'\$/; exit 0'/" /m/etc/systemd/system/gpu-freq.service
+# 4.4-only tools: Change LED to Green/Red write the exported gpio77 (absent on kernel 7) and copy the old crashing battery script over ours; the dtb patchers edit the 4.4 stock dtbs in /boot, which the loader reads for the panel (OTG_fix also rewrites every *.dtb there)
+rm -f "/m/usr/local/bin/Change LED to Green.sh" "/m/usr/local/bin/Change LED to Red.sh" /m/usr/local/bin/batt_life_warning.py.green /m/usr/local/bin/batt_life_warning.py.red /m/usr/local/bin/fix_power_led.green /m/usr/local/bin/fix_power_led.red
+rm -f /m/opt/system/Advanced/OTG_fix.sh /m/opt/system/Advanced/60hz_display_timing_patcher.sh /m/opt/system/Advanced/dArkOSen_dtb_patcher_v1.2.sh
+# auto_suspend.py: the charger status file of kernel 4.4 does not exist; the battery supply reports Charging on kernel 7
+sed -i 's|^AC_STATUS_FILE = .*|AC_STATUS_FILE = "/sys/class/power_supply/battery/status"|' /m/usr/local/bin/auto_suspend.py
+# USB Network Mode.sh: kernel 7 has no g_ether; use configfs + usb_f_ecm through r36-usbgadget.sh
+U="/m/opt/system/System/USB Network Mode.sh"
+wget -q -O /tmp/gad.sh $H/x/r36-usbgadget.sh && cat /tmp/gad.sh > /m/usr/local/bin/r36-usbgadget.sh && chmod 755 /m/usr/local/bin/r36-usbgadget.sh && chown 0:0 /m/usr/local/bin/r36-usbgadget.sh
+wget -q -O /tmp/usbnet.sh $H/x/usbnet.sh && cat /tmp/usbnet.sh > "$U" && echo USBNET-PATCHED
+echo "USBGADGET: modprobe g_ether $(grep -c 'modprobe g_ether' "$U") rmmod $(grep -c 'rmmod g_ether' "$U") up $(grep -c 'r36_gadget_up' "$U") down $(grep -c 'r36_gadget_down' "$U") loaded $(grep -c 'r36_gadget_loaded' "$U") src $(grep -c '^\. /usr/local/bin/r36-usbgadget.sh' "$U")"
+bash -n "$U" 2>/dev/null || sh -n "$U"; echo "USBNET-SYNTAX $?"
+grep -q 'modprobe g_ether' "$U" || echo USBGADGET-OK
+# cores: keep the original (leanimg2) files for vbam, picodrive, emuscv (buildbot builds differ or fail: cores-old-new.tsv)
+set -- $OLDCORE_SHAS; for c in $OLDCORES; do ra=${c%%/*}; n=${c#*/}; want=$1; shift
+  wget -q -O /tmp/oc.so $H/x/oldcore/$c; got=$(sha256sum /tmp/oc.so | cut -d' ' -f1); D=/m/home/ark/.config/$ra/cores/$n
+  if [ "$got" = "$want" ] && [ -f "$D" ]; then cat /tmp/oc.so > "$D" && echo "OLDCORE-OK $c $(sha256sum "$D" | cut -c1-16)"; else echo "OLDCORE-FAIL $c"; fi; done
+echo "PARITY: 351mp $(grep -c fix_power_led /m/etc/systemd/system/351mp.service) $(grep -c '^ExecStart=-' /m/etc/systemd/system/351mp.service) dmc $(ls /m/etc/systemd/system/dmc-governor.service 2>/dev/null | wc -l) gpu $(grep -c 'exit 0.$' /m/etc/systemd/system/gpu-freq.service)" && echo PARITY-OK
 printf 'blacklist panfrost\ninstall panfrost /bin/false\n' > /m/etc/modprobe.d/nopanfrost.conf; chmod 644 /m/etc/modprobe.d/nopanfrost.conf; chown 0:0 /m/etc/modprobe.d/nopanfrost.conf
 chmod 644 /m/etc/modules-load.d/k7.conf /m/etc/udev/rules.d/60-mali-k7.rules; chown 0:0 /m/etc/modules-load.d/k7.conf /m/etc/udev/rules.d/60-mali-k7.rules
 grep -c "rocknix-joypad/rocknix-joypad.ko\|mali-bifrost/mali_kbase.ko\|rocknix-singleadc" /m/usr/lib/modules/7.1.2/modules.dep

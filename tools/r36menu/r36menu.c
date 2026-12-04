@@ -483,12 +483,14 @@ static void art_submit(const char *path) {
 }
 /* test injector (Mac): R36_INJECT="ms:key,ms:key" pushes real key events from a thread while the loop is idle (the scripted input keeps the loop busy, so it cannot show idle-wait bugs). keys: ret bs left right l r tab up down q */
 static const char *inj_s; static pthread_t inj_th;
+static unsigned long long jb_stale;   /* pad buttons that were down before the menu was up; their presses are ignored until the button is released */
 static void *inj_thread(void *a) {
     (void)a; double t0 = wall_ms(); const char *p = inj_s;
     while (p && *p) {
         double at = atof(p); const char *c = strchr(p, ':'); if (!c) break; c++;
         char k[16]; int n = 0; while (*c && *c != ',' && n < 15) k[n++] = *c++; k[n] = 0; p = *c ? c + 1 : c;
         while (wall_ms() - t0 < at) usleep(1000);
+        if (k[0] == 'j' && (k[1] == 'd' || k[1] == 'u')) { SDL_Event e; memset(&e, 0, sizeof e); e.type = k[1] == 'd' ? SDL_JOYBUTTONDOWN : SDL_JOYBUTTONUP; e.jbutton.button = atoi(k + 2); SDL_PushEvent(&e); continue; }   /* jd12 / ju12: pad button down / up */
         SDL_Keycode kc = !strcmp(k, "ret") ? SDLK_RETURN : !strcmp(k, "bs") ? SDLK_BACKSPACE : !strcmp(k, "left") ? SDLK_LEFT : !strcmp(k, "right") ? SDLK_RIGHT :
                          !strcmp(k, "l") ? SDLK_LEFTBRACKET : !strcmp(k, "r") ? SDLK_RIGHTBRACKET : !strcmp(k, "tab") ? SDLK_TAB : !strcmp(k, "up") ? SDLK_UP : !strcmp(k, "down") ? SDLK_DOWN : SDLK_ESCAPE;
         SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.keysym.sym = kc; SDL_PushEvent(&e);
@@ -518,6 +520,15 @@ static volatile sig_atomic_t want_restart;
 static void on_sig(int sg) { (void)sg; want_restart = 1; }
 /* command from env or default; all of them can be replaced for the Mac test */
 static const char *envcmd(const char *k, const char *def) { const char *v = getenv(k); return v ? v : def; }
+/* status light (LED A, class device r36:status, dtb default on): the front end script turns it off when the menu is up; here it goes on the moment
+ * the user picks Shut down or Reboot, so it stays on until power is cut. R36_LED = brightness file (tests). Direct write first (udev rule makes it writable), sudo second. */
+static void led_status(int on) {
+    const char *f = getenv("R36_LED"); if (!f) f = "/sys/class/leds/r36:status/brightness";
+    FILE *o = fopen(f, "w");
+    if (o) { fputs(on ? "1\n" : "0\n", o); fclose(o); LOG("led: %s -> %d", f, on); return; }
+    if (getenv("R36_LED")) { LOG("led: cannot write %s", f); return; }
+    { char c[PATH_MAX + 64]; snprintf(c, sizeof c, "echo %d | sudo tee %s >/dev/null 2>&1", on ? 1 : 0, f); if (system(c)) {} LOG("led: sudo tee %s -> %d", f, on); }
+}
 static int run_get(const char *cmd) { FILE *f = popen(cmd, "r"); int v = -1; if (f) { if (fscanf(f, "%d", &v) != 1) v = -1; pclose(f); } return v > 100 ? 100 : v; }
 static void run_bg(const char *cmd) { char b[1024]; snprintf(b, sizeof b, "(%s) >/dev/null 2>&1 &", cmd); if (system(b)) {} }
 static void run_fg(const char *cmd) { char b[1024]; snprintf(b, sizeof b, "(%s) >/dev/null 2>&1", cmd); if (system(b)) {} }
@@ -649,6 +660,7 @@ static void menu_pick(double now) {
         LOG("toggle: %s", menu_items[menu_sel]); p_refresh = 2; poll_wake(); return; /* state file is re-read in 1 s, then every 2 s */
     }
     if (menu_sel == M_VOL || menu_sel == M_BRI) return;
+    if (menu_sel < 2) led_status(1);   /* Shut down, Reboot */
     launching = 1; pend = menu_sel + 1; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, DUR_LAUNCH + (menu_sel < 2 ? 280 : 0));
 }
 
@@ -663,7 +675,8 @@ static void art_step(double now, int animating) {
         pthread_mutex_lock(&amx); if (res_ready) { rp = res_path; rx = res_px; rw = res_w; rh = res_h; rms = res_ms; res_path = NULL; res_px = NULL; res_ready = 0; ready = 1; } pthread_mutex_unlock(&amx);
         if (ready) {
             if (rp && !strcmp(rp, want)) {
-                if (!rx) { art_for = sdup(want); free(rp); LOG("art: none for %s (worker %.1fms)", want, rms); return; } /* no picture: placeholder stays */
+                if (!rx) { if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; } /* root fix: the old texture stayed and draw_art drew it for the new game, since art_for now matched */
+                    art_for = sdup(want); free(rp); LOG("art: none for %s (worker %.1fms)", want, rms); return; }
                 if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; }
                 up_px = rx; up_w = rw; up_h = rh; up_row = 0; up_chunks = 0; up_max = 0; up_path = rp; up_t0 = wall_ms();
                 glGenTextures(1, &art_tex); glBindTexture(GL_TEXTURE_2D, art_tex); glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -722,7 +735,6 @@ static void draw_panel(const Panel *p, double now) {
     set_clip(1);
     double scr = aval(&p->scr, now), bar = aval(&p->bar, now);
     rect(fx + LX, LY + (float)(bar - scr) * RH + 1, LW, RH - 2, ar * 0.55f, ag * 0.55f, ab * 0.55f, 0.95f * pa);
-    rect(fx + LX, LY + (float)(bar - scr) * RH + 1, 4, RH - 2, ar, ag, ab, pa);
     int i0 = (int)floor(scr) - 1; if (i0 < 0) i0 = 0;
     for (int i = i0; i < n && i <= scr + VIS + 1; i++) {
         float y = LY + (float)(i - scr) * RH + (RH - 16) / 2.0f;
@@ -785,7 +797,6 @@ static void draw_startmenu(double now) {
     rect(px + 12, py + 46, pw - 24, 2, 0.35f, 0.50f, 0.85f, 0.9f * m);
     float by = py + 58 + (float)aval(&menu_bar, now) * 36;
     rect(px + 12, by, pw - 24, 34, 0.20f, 0.30f, 0.55f, 0.95f * m);
-    rect(px + 12, by, 4, 34, 0.45f, 0.65f, 1, m);
     for (int i = 0; i < NMENU; i++) {
         double d = fabs(i - aval(&menu_bar, now)); float k = d >= 1 ? 0 : 1 - (float)d, g = 0.68f + 0.32f * k;
         text(px + 28, py + 58 + i * 36 + 9, 2, menu_items[i], 0, g, g, g, m);
@@ -859,6 +870,7 @@ enum { S_TICK, S_SWITCH, S_ENTER, S_BACK, S_SELECT, S_MENU_ON, S_MENU_OFF };
 typedef struct { float f0, f1, amp, len, pos, delay, ph; int on; } Voice;
 static Voice vo[8]; static SDL_AudioDeviceID adev; static double snd_until, snd_last_tick; static int snd_off;
 #define SND_RATE 48000
+#define SND_GRACE_MS 350  /* the tone sits in the 93 ms ALSA buffer; closing at 80 ms dropped it before the amp was up (owner 2026-12-04: single click silent). 350 ms keeps clicks audible; the amp noise after a sound lasts about this long */
 static void snd_cb(void *u, Uint8 *out, int bytes) {
     (void)u; short *o = (short *)out; int n = bytes / 4;
     for (int i = 0; i < n; i++) {
@@ -872,17 +884,20 @@ static void snd_cb(void *u, Uint8 *out, int bytes) {
         if (mix > 0.9f) mix = 0.9f; if (mix < -0.9f) mix = -0.9f;
         short sm = (short)(mix * 32000); o[2 * i] = sm; o[2 * i + 1] = sm; }
 }
-/* The device is open only while a sound plays (+1.5 s): an open stream keeps the codec path, and with it the speaker
+/* The device is open only while a sound plays (+80 ms): an open stream keeps the codec path, and with it the speaker
    amp, powered, and the amp makes a steady tone when idle (owner, 2026-12-03). */
 static int snd_open(void) {
     SDL_AudioSpec w; SDL_zero(w); w.freq = SND_RATE; w.format = AUDIO_S16SYS; w.channels = 2; w.samples = 512; w.callback = snd_cb;
     memset(vo, 0, sizeof vo);
     adev = SDL_OpenAudioDevice(NULL, 0, &w, NULL, 0);
     if (!adev) { LOG("sound: open failed: %s", SDL_GetError()); return 0; }
-    return 1;
+    LOG("sound: device opened"); log_drain(); return 1;
 }
 static void snd_init(void) {
-    if (getenv("R36_NOSOUND")) { snd_off = 1; return; }
+    /* menu sound is ON by default (owner 2026-12-04: wanted back; the power-on beep is not from the menu, see backup/BEEP-RESEARCH-1204.md). Opt-out: R36_NOSOUND=1 or the file <roms>/r36-sound-off. */
+    if (getenv("R36_NOSOUND")) { snd_off = 1; LOG("sound: off (R36_NOSOUND)"); return; }
+    { char pth[600]; const char *rt = getenv("R36_ROOT"); snprintf(pth, sizeof pth, "%s/r36-sound-off", rt ? rt : "/roms");
+      if (access(pth, F_OK) == 0) { snd_off = 1; LOG("sound: off (file %s)", pth); return; } }
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) { LOG("sound: %s", SDL_GetError()); snd_off = 1; return; }
     LOG("sound: ready, %d Hz, device opens per sound", SND_RATE);
 }
@@ -894,16 +909,17 @@ static void snd(int k, double now) {
     if (k == S_TICK) { if (now - snd_last_tick < 45) return; snd_last_tick = now; }
     if (!adev && !snd_open()) return;
     SDL_LockAudioDevice(adev);
+    double dur = 0;
     switch (k) {
-    case S_TICK: snd_voice(2300, 1800, 14, 0.07f, 0); break;
-    case S_SWITCH: snd_voice(1100, 1350, 26, 0.09f, 0); break;
-    case S_ENTER: snd_voice(520, 780, 120, 0.16f, 0); break;
-    case S_BACK: snd_voice(700, 470, 100, 0.13f, 0); break;
-    case S_SELECT: snd_voice(660, 660, 90, 0.17f, 0); snd_voice(990, 990, 170, 0.17f, 70); break;
-    case S_MENU_ON: snd_voice(430, 640, 110, 0.12f, 0); break;
-    case S_MENU_OFF: snd_voice(600, 400, 90, 0.10f, 0); break;
+    case S_TICK: snd_voice(2300, 1800, 14, 0.07f, 0); dur = 14; break;
+    case S_SWITCH: snd_voice(1100, 1350, 26, 0.09f, 0); dur = 26; break;
+    case S_ENTER: snd_voice(520, 780, 120, 0.16f, 0); dur = 120; break;
+    case S_BACK: snd_voice(700, 470, 100, 0.13f, 0); dur = 100; break;
+    case S_SELECT: snd_voice(660, 660, 90, 0.17f, 0); snd_voice(990, 990, 170, 0.17f, 70); dur = 240; break;
+    case S_MENU_ON: snd_voice(430, 640, 110, 0.12f, 0); dur = 110; break;
+    case S_MENU_OFF: snd_voice(600, 400, 90, 0.10f, 0); dur = 90; break;
     }
-    SDL_UnlockAudioDevice(adev); SDL_PauseAudioDevice(adev, 0); snd_until = now + 400;
+    SDL_UnlockAudioDevice(adev); SDL_PauseAudioDevice(adev, 0); if (now + dur > snd_until) snd_until = now + dur;  /* the device closes SND_GRACE_MS after the last tone ends (root fix: it used to stay open 1.5 s with silence) */
 }
 
 /* ---------------- Mac test script ---------------- */
@@ -989,8 +1005,8 @@ int main(int argc, char **argv) {
     if (getenv("R36_TMPDIR")) tmpdir_ = getenv("R36_TMPDIR");
     { char f1[PATH_MAX], f2[PATH_MAX], f3[PATH_MAX];
       snprintf(f1, sizeof f1, "%s/es-restart", tmpdir_); snprintf(f2, sizeof f2, "%s/es-sysrestart", tmpdir_); snprintf(f3, sizeof f3, "%s/es-shutdown", tmpdir_);
-      if (!access(f2, F_OK)) { unlink(f2); unlink(f1); LOG("es-sysrestart: reboot"); if (lf) fclose(lf); if (system(envcmd("R36_CMD_REBOOT", "sudo systemctl reboot"))) {} return 0; }
-      if (!access(f3, F_OK)) { unlink(f3); unlink(f1); LOG("es-shutdown: power off"); if (lf) fclose(lf); if (system(envcmd("R36_CMD_OFF", "sudo systemctl poweroff"))) {} return 0; }
+      if (!access(f2, F_OK)) { unlink(f2); unlink(f1); LOG("es-sysrestart: reboot"); led_status(1); if (lf) fclose(lf); if (system(envcmd("R36_CMD_REBOOT", "sudo systemctl reboot"))) {} return 0; }
+      if (!access(f3, F_OK)) { unlink(f3); unlink(f1); LOG("es-shutdown: power off"); led_status(1); if (lf) fclose(lf); if (system(envcmd("R36_CMD_OFF", "sudo systemctl poweroff"))) {} return 0; }
       unlink(f1); }
 
     double t_scan0 = wall_ms();
@@ -1022,6 +1038,12 @@ int main(int argc, char **argv) {
             j ? SDL_JoystickNumHats(j) : -1, j ? SDL_JoystickNumButtons(j) : -1, j != 0);
     }
     LOG("numjoysticks=%d", SDL_NumJoysticks());
+    /* buttons already held when the menu opens (Start+Select that quit a port, the A that started a game) must not act: they stay stale until released */
+    SDL_JoystickUpdate();
+    for (int i = 0; i < SDL_NumJoysticks(); i++) { SDL_Joystick *j = SDL_JoystickOpen(i); if (!j) continue;
+        for (int b = 0; b < SDL_JoystickNumButtons(j) && b < 64; b++) if (SDL_JoystickGetButton(j, b)) jb_stale |= 1ULL << b; }
+    { const char *hs = getenv("R36_HELD"); while (hs && *hs) { int b = atoi(hs); if (b >= 0 && b < 64) jb_stale |= 1ULL << b; hs = strchr(hs, ','); if (hs) hs++; } }   /* test: pretend these are held */
+    if (jb_stale) LOG("held at start: mask 0x%llx (ignored until released)", (unsigned long long)jb_stale);
     init_gl();
     if (!pthread_create(&pth, NULL, poll_thread, NULL)) { pth_on = 1; pthread_detach(pth); }
     if (!pthread_create(&ath, NULL, art_thread, NULL)) { ath_on = 1; pthread_detach(ath); }
@@ -1070,6 +1092,7 @@ int main(int argc, char **argv) {
         now = now_real(); /* root fix: the event wait above can last up to 500 ms; 'now' from before the wait made every animation start in the past */
         if (!have_ev && !busy && !batch) { /* woke up by timeout: log idle stats occasionally, keep waiting */
             Uint64 t = SDL_GetPerformanceCounter(); if ((t - lastlog) / (double)freq >= 5.0) { log_stats(ms, nms, nslide); nms = 0; nslide = 0; lastlog = t; }
+            if (adev && snd_until && now > snd_until + SND_GRACE_MS) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; LOG("sound: device closed (idle)"); log_drain(); }   /* root fix: the close check below was skipped by this continue, so the device stayed open while idle (console boot-info: menu holds pcm0p RUNNING 10 s after the last sound) */
             continue;
         }
         while (have_ev) {
@@ -1089,6 +1112,8 @@ int main(int argc, char **argv) {
             case SDL_KEYUP: if (e.key.keysym.sym == SDLK_UP || e.key.keysym.sym == SDLK_DOWN) hold_dir = 0; break;
             case SDL_JOYBUTTONDOWN: {
                 int bt = e.jbutton.button; EV("joybtn down %d", bt);
+                if (bt >= 0 && bt < 64 && now < 250 && !(jb_stale >> bt & 1)) { jb_stale |= 1ULL << bt; LOG("joybtn %d down within 250 ms of start: treated as held", bt); }   /* SDL reports a held button as a fresh press when the pad is opened */
+                if (bt >= 0 && bt < 64 && (jb_stale >> bt & 1)) { EV("joybtn %d ignored (held before the menu was up)", bt); break; }
                 switch (bt) { /* GO-Super Gamepad: dpad = buttons 8 up, 9 down, 10 left, 11 right */
                 case 8: a = A_UP; break; case 9: a = A_DOWN; break; case 10: a = A_LEFT; break; case 11: a = A_RIGHT; break;
                 case 1: a = A_OK; break; case 0: a = A_BACK; break; case 4: a = A_L; break; case 5: a = A_R; break;
@@ -1096,7 +1121,7 @@ int main(int argc, char **argv) {
                 case 12: held_sel = 1; break; case 13: held_start = 1; if (!held_sel) a = A_START; break;
                 } break; }
             case SDL_JOYBUTTONUP: {
-                int bt = e.jbutton.button; EV("joybtn up %d", bt);
+                int bt = e.jbutton.button; EV("joybtn up %d", bt); if (bt >= 0 && bt < 64) jb_stale &= ~(1ULL << bt);
                 if (bt == 12) held_sel = 0; else if (bt == 13) held_start = 0; else if (bt == 8 || bt == 9) hold_dir = 0; break; }
             case SDL_JOYHATMOTION: EV("joyhat %d %d", e.jhat.hat, e.jhat.value);
                 if (e.jhat.value & SDL_HAT_UP) a = A_UP; else if (e.jhat.value & SDL_HAT_DOWN) a = A_DOWN;
@@ -1139,10 +1164,14 @@ int main(int argc, char **argv) {
             case A_DOWN: if (cur.sel < n - 1) panel_select(&cur, cur.sel + 1, now); break;
             case A_PGUP: panel_select(&cur, cur.sel - 10, now); break;
             case A_PGDN: panel_select(&cur, cur.sel + 10, now); break;
-            case A_LEFT: case A_L: if (cur.mode == 1 && cur.si > 0) slide_to("lr", -1, 1, cur.si - 1, 0, "prev-system", now);
+            case A_LEFT: if (cur.mode == 1) { trans_log("lr", &cur, 1, cur.si, "skipped", "arrow-in-games-list", now); break; } /* owner: only B leaves a games list; the d-pad left/right (key, hat, axis, buttons 10/11) must not switch systems */
+                /* fall through */
+            case A_L: if (cur.mode == 1 && cur.si > 0) slide_to("lr", -1, 1, cur.si - 1, 0, "prev-system", now);
                 else if (cur.mode == 1) trans_log("lr", &cur, 1, cur.si, "skipped", "first-system", now);
                 else { trans_log("lr", &cur, 0, 0, "skipped", "systems-list-moves-selection", now); panel_select(&cur, cur.sel - 1, now); } break;
-            case A_RIGHT: case A_R: if (cur.mode == 1 && cur.si < nsys - 1) slide_to("lr", 1, 1, cur.si + 1, 0, "next-system", now);
+            case A_RIGHT: if (cur.mode == 1) { trans_log("lr", &cur, 1, cur.si, "skipped", "arrow-in-games-list", now); break; }
+                /* fall through */
+            case A_R: if (cur.mode == 1 && cur.si < nsys - 1) slide_to("lr", 1, 1, cur.si + 1, 0, "next-system", now);
                 else if (cur.mode == 1) trans_log("lr", &cur, 1, cur.si, "skipped", "last-system", now);
                 else { trans_log("lr", &cur, 0, 0, "skipped", "systems-list-moves-selection", now); panel_select(&cur, cur.sel + 1, now); } break;
             case A_OK: if (cur.mode == 0) slide_to("in", 1, 1, cur.sel, 0, "open-system", now); else do_launch(now); break;
@@ -1156,7 +1185,7 @@ int main(int argc, char **argv) {
             else if (cur.si != sd_si) snd(S_SWITCH, now);
             else if (cur.sel != sd_sel || menu_sel != sd_ms || (menu_open && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
         }
-        if (adev && snd_until && now > snd_until + 1100) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; }
+        if (adev && snd_until && now > snd_until + SND_GRACE_MS) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; LOG("sound: device closed (idle)"); log_drain(); }
         /* picture of the selected game: worker decodes, this thread uploads small chunks; nothing while an animation runs */
         { int animating = panels_sliding(now) || !adone(&cur.scr, now) || !adone(&cur.bar, now) || !adone(&menu_a, now) || !adone(&menu_bar, now);
           art_step(now, animating); }

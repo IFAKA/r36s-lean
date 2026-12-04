@@ -1,6 +1,6 @@
 # r36s-lean
 
-**Status (2026-12-03): the lean image (`tools/leanimg4`) boots on a real genuine R36S with Linux 7.1.2 (ROCKNIX patches) and the r36menu front end. PPSSPP, PICO-8 and ports were seen running on the device. RetroArch now uses a CPU librga (kernel 7 has no /dev/rga), and the speaker amp follows the sound path. NOT CHECKED on device yet: those two fixes, Wi-Fi stick, battery, shutdown.**
+**Status (2026-12-04): the lean image (`tools/leanimg4`) boots on a real genuine R36S with Linux 7.1.2 (ROCKNIX patches) and the r36menu front end. The power-on beep is fixed (device tree, see below). Open: white noise from the speaker whenever sound plays (see Known issue). NOT CHECKED on device: Wi-Fi stick power switch, battery, shutdown.**
 
 A lean front end and install kit for the R36S handheld (RK3326, 1 GB RAM, 640x480), built on dArkOSen-R36 11112026.
 Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, battery keys) and remove the idle bloat.
@@ -23,7 +23,15 @@ Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, ba
 - `tools/ramcheck`: measure-only script, writes boot memory and per-program RSS to the card.
 - `docs/`: where the 1 GB goes, and the keep/remove table with prior art.
 
+## Power-on beep fix (proven on the device)
+The beep lasted exactly while the PMIC switch `otg_switch` (5 V on the USB port) was on. It was held on by `regulator-boot-on` and by the `vbus-supply` of `usb20_otg` (nine boots of logs). `tools/kernel7/mkdtb7.py` step 14 drops both and adds a `regulator-output` node: `echo 1 > /sys/devices/platform/otg-vbus-ctl/state` powers the USB port for a Wi-Fi stick.
+
+## Known issue: hiss while sound plays
+White noise is audible after every sound and under game audio. Done so far: `snd_soc_core.pmdown_time=0` on the kernel command line (default 5000 ms kept the amp on 5 s after close); the menu closes its audio device 350 ms after the last tone. The stock 4.4 driver writes codec registers 0x38=0x10, 0x40=0xa5, 0x41=0xf7, DAC volume 1; kernel 7 runs with 0x20, 0x65, 0x4c, volume 0x40 (logged during playback). Whether that difference is the cause is not proven. `tools/leanimg4/payload/r36-noiseab.sh` and `r36-pcmlog.sh` are the diagnostics. If you know the rk817 speaker path (ROCKNIX, dArkOS, Batocera), please open an issue.
+
 ## Ideas open for others
 Replace systemd with a small init, smaller rootfs, Wi-Fi/battery without polling scripts, menu RAM and frame time on device.
+
+Keywords: R36S, RK3326, dArkOS, dArkOSen, ROCKNIX, retro handheld, Linux 7 kernel, device tree, rk817 audio, EmulationStation alternative, SD card image.
 
 Licence: MIT (see LICENSE). `stb_image.h` and `font8x8_basic.h` are public domain.

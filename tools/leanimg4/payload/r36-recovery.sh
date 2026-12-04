@@ -1,7 +1,7 @@
 #!/bin/bash
 # R36 recovery menu: text menu (dialog) on tty1, pad through gptokeyb (d-pad, A = esc, B/Start = enter, as the stock boot menu).
 # Opened by r36-frontend.sh. Leaves (exit 0) when the user picks "Start menu again".
-# Test overrides (optional): R36_DIALOG R36_TTY R36_SUDO R36_GPTOKEYB R36_HOME
+# Test overrides (optional): R36_DIALOG R36_TTY R36_SUDO R36_GPTOKEYB R36_HOME R36_LED_DIR
 export TERM=linux DIALOGRC=/opt/inttools/noshadows.dialogrc
 DIALOG=${R36_DIALOG:-dialog}
 TTY=${R36_TTY:-/dev/tty1}
@@ -11,6 +11,7 @@ HOME_ARK=${R36_HOME:-/home/ark}
 MARK=$HOME_ARK/.config/.R36_RECOVERY
 SETTINGS=$HOME_ARK/.emulationstation/es_settings.cfg
 
+led_on() { local f=${R36_LED_DIR:-/sys/class/leds}/r36:status/brightness; [ -e "$f" ] || return 0; echo 1 > "$f" 2>/dev/null || echo 1 | $SUDO tee "$f" >/dev/null 2>&1; }
 started_kb=""
 boot_controls() {
   $SUDO chmod 666 "$TTY" 2>/dev/null
@@ -51,7 +52,7 @@ while true; do
     3) kill_boot_controls; run_tool /opt/r36tools/Services.sh ;;
     4) if [ -f "$SETTINGS" ]; then mv -f "$SETTINGS" "$SETTINGS.bak" && msg "Reset" "Menu settings moved to es_settings.cfg.bak. The menu starts with defaults."
        else msg "Reset" "No settings file. Nothing to reset."; fi ;;
-    5) kill_boot_controls; $SUDO reboot; sleep ${R36_WAIT:-30} ;;
-    6) kill_boot_controls; $SUDO shutdown now; sleep ${R36_WAIT:-30} ;;
+    5) kill_boot_controls; led_on; $SUDO reboot; sleep ${R36_WAIT:-30} ;;
+    6) kill_boot_controls; led_on; $SUDO shutdown now; sleep ${R36_WAIT:-30} ;;
   esac
 done

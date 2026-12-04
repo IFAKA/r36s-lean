@@ -1,0 +1,7 @@
+[Unit]
+Description=R36 playback PCM timeline log (diagnostic): /roms/r36-debug/pcmlog.txt
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/r36-pcmlog.sh
+[Install]
+WantedBy=multi-user.target

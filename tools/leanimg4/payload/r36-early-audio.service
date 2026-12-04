@@ -1,0 +1,12 @@
+[Unit]
+Description=R36 early speaker path evidence (read only, to /run/r36-early-audio.txt)
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'O=/run/r36-early-audio.txt; : > $O; for s in 0 1 2 3 5 7; do sleep $s; /usr/local/bin/r36-audio-dump.sh "early +$s s after unit start" >> $O 2>&1; done'
+Nice=10
+
+[Install]
+WantedBy=sysinit.target
