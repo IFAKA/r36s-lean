@@ -256,6 +256,11 @@ def main():
     m = re.search(r'(\treserved-memory \{.*?ranges;\n)', dts, re.S); assert m
     dts = dts.replace(m.group(1), m.group(1) + '\n\t\tramoops@110000 {\n\t\t\tcompatible = "ramoops";\n\t\t\treg = <0x00 0x110000 0x00 0xf0000>;\n'
                       '\t\t\trecord-size = <0x20000>;\n\t\t\tconsole-size = <0x80000>;\n\t\t\tpmsg-size = <0x10000>;\n\t\t\tftrace-size = <0x00>;\n\t\t};\n', 1)
+    # 13. GPU power policy always_on (ROCKNIX dtb: coarse_demand). Crash log 2026-12-03: a 32-bit game exits ->
+    #     kbase_destroy_context -> kbase_pm_clock_on -> kbase_pm_init_hw -> first register write -> SError -> panic.
+    #     That path only runs when the GPU was powered off while idle; always_on keeps it powered from probe on.
+    assert dts.count('power_policy = "coarse_demand";') == 1
+    dts = dts.replace('power_policy = "coarse_demand";', 'power_policy = "always_on";')
     open(out + '.dts', 'w').write(dts)
     r = subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', out, out + '.dts'], capture_output=True, text=True)
     if r.returncode: print(r.stderr); sys.exit(1)
