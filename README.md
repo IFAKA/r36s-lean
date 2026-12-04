@@ -5,6 +5,29 @@
 A lean front end and install kit for the R36S handheld (RK3326, 1 GB RAM, 640x480), built on dArkOSen-R36 11112026.
 Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, battery keys) and remove the idle bloat.
 
+## Download and flash (release 1.0)
+
+Image: **[Releases > r36s-lean-os 1.0](https://github.com/IFAKA/r36s-lean/releases/tag/v1.0)** (two parts, 2.7 GB packed, 3.4 GB flashed). Kernel 7.1.2 + dArkOSen-R36 11112026 userland + r36menu + the no-beep device tree + lean services.
+
+Read this before you flash:
+- **The screen file in this image is for one panel: `Y3506_V05_20251215 2601` (genuine R36S "Soy Sauce" board).** On another panel the screen stays black. Build your own dtb with `tools/kernel7/mkdtb7.py` from your stock dtb (see the script header), then replace `rk3326-y3506.dtb` on the BOOT partition. Not tested on any other board.
+- The image holds only the loader, BOOT (p1) and the root file system (p2). It has no games partition. Start from a card that already runs dArkOSen-R36 (11112026) so p3 exists. The flash scripts leave p3 alone. NOT CHECKED: flashing the whole image onto a blank card (p3 is missing from its partition table).
+- Hiss is still audible after sounds and under game audio (see Known issue). Everything else we tested works. Wi-Fi stick power switch, battery and shutdown are NOT CHECKED on the device.
+
+Put the two parts together, check, and unpack:
+```
+cat r36s-lean-os-1.0.img.gz.part0 r36s-lean-os-1.0.img.gz.part1 | gunzip > r36s-lean-os-1.0.img
+shasum -a 256 r36s-lean-os-1.0.img   # bb31443e15c37449798cd5bbbd1534cdcd8639b00094dbcc05c9c0be3a45199b
+```
+macOS: `sudo tools/leanimg4/flash.sh diskN r36s-lean-os-1.0.img` (check the disk name with `diskutil list`; it refuses anything that is not a removable 8-130 GB card, and verifies after writing).
+Linux (replace `/dev/sdX`, check with `lsblk`; this writes the same three regions and leaves p3 alone):
+```
+dd if=r36s-lean-os-1.0.img of=/dev/sdX bs=32k skip=1 seek=1 count=511 conv=fsync
+dd if=r36s-lean-os-1.0.img of=/dev/sdX bs=1M skip=16 seek=16 count=100 conv=fsync
+dd if=r36s-lean-os-1.0.img of=/dev/sdX bs=1M skip=116 seek=116 conv=fsync
+```
+Lost: Wi-Fi settings and emulator settings in `/home/ark` on the system card. Back up first.
+
 ## Measured so far (genuine R36S, Y3506 board)
 - Idle programs on stock dArkOSen: about 250 MB. EmulationStation 95 MB, journald 32, samba ~56, filebrowser 23, NetworkManager + wpa ~22.
 - `swiotlb=1024` in boot.ini frees 62 MB (swiotlb 64 MB -> 2 MB). Device-verified.

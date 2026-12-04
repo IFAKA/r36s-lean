@@ -12,10 +12,12 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
+BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
 man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
 fs, t = B.open_default(img, P2)
 nodes = {p: (ino, m, tr) for (p, ino, m), tr in t.walk()}
 fails = 0
+BISP = {'/etc/systemd/system/r36-beepbisect.service', '/etc/systemd/system/sysinit.target.wants/r36-beepbisect.service', '/usr/local/bin/r36-beepbisect.sh', '/etc/systemd/system/multi-user.target.wants/emulationstation.service'}
 
 
 def chk(name, ok, info=''):
@@ -57,7 +59,9 @@ names = {p.rsplit('/', 1)[1] for p in nodes if p.startswith('/etc/systemd/system
 chk('R08 off at boot: remote-autostart, NetworkManager, wpa_supplicant, wifi_monitor, es-status-daemon, apt/dpkg/e2scrub/xfs timers', not (names & set(man['lean_units'])), str(names & set(man['lean_units'])))
 chk('R09 Wi-Fi udev rule', rd('/etc/udev/rules.d/90-r36-wifi-on-demand.rules') == pay('90-r36-wifi-on-demand.rules'))
 chk('R10 marker /etc/r36-leanos', '/etc/r36-leanos' in nodes)
-kept = [u for u in man['keep_units'] if (u + '.service') not in names and not (V4 and u == 'dmc-governor')]   # leanimg4 drops dmc-governor on purpose (no dmc node in the dtb, P02)
+kept = [u for u in man['keep_units'] if (u + '.service') not in names and not (V4 and u == 'dmc-governor') and not (BIS and u == 'emulationstation')]   # leanimg4 drops dmc-governor on purpose (no dmc node in the dtb, P02)
+if BIS:
+    chk('B01 bisect variant: r36-beepbisect.sh and .service equal payload, enabled at sysinit; emulationstation.service present but NOT enabled at boot (script starts it at step 7); build-id says BISECT', rd('/usr/local/bin/r36-beepbisect.sh') == pay2('r36-beepbisect.sh') and rd('/etc/systemd/system/r36-beepbisect.service') == pay2('r36-beepbisect.service') and link('/etc/systemd/system/sysinit.target.wants/r36-beepbisect.service') == '../r36-beepbisect.service' and '/etc/systemd/system/emulationstation.service' in nodes and '/etc/systemd/system/multi-user.target.wants/emulationstation.service' not in nodes and b'variant: BISECT' in rd('/etc/r36-build-id') and nodes['/usr/local/bin/r36-beepbisect.sh'][1].mode & 0o111 == 0o111)
 chk('R11 kept at boot: keys, sound, battery, governors, ES unit', not kept, str(kept))
 chk('R12 menu libs on the OS (libSDL2, libGLESv2)', all(('/usr/lib/aarch64-linux-gnu/' + x) in nodes for x in ('libSDL2-2.0.so.0', 'libGLESv2.so.2')))
 ls = (mt('mdir', '-b', '::') or b'').decode()
@@ -153,8 +157,8 @@ if V3:
         same.append(x in nodes and x in bn and rd(x) == bn[x][2].read_bytes(bn[x][0]))
     chk('U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2', all(same), str([i for i, k in enumerate(same) if not k]))
     ad, rm_ = sorted(set(nodes) - set(bn)), sorted(set(bn) - set(nodes))
-    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
-    odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p))]
+    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/usr/local/bin/r36-hpatt\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?r36-hpatt\.service|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
+    odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p)) and not (BIS and p in BISP)]
     chk('R01c (leanimg3) node set differs from leanimg2 only by explained paths: %d added, %d removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0)' % (len(ad), len(rm_)), not odd, str(odd[:5]))
     bv = rd('/usr/local/bin/boot_volume.sh')
     chk('K13 speaker path: the rk817 Playback Mux stays at the kernel default HP (amp is fed from HPOL/HPOR): boot_volume.sh does not set it, no r36-hpmux service or script', b'Playback Mux' not in bv and b'amixer' in bv and '/usr/local/bin/r36-hpmux.py' not in nodes and '/etc/systemd/system/r36-hpmux.service' not in nodes)
