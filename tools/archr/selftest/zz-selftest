@@ -1,0 +1,12 @@
+#!/bin/bash
+# Arch R autostart hook (installed to /storage/.config/autostart/zz-selftest by /flash/mount-storage.sh).
+# Runs during boot BEFORE the UI starts, and the autostart waits for it, so it only starts run.sh in the
+# background and returns at once.
+CFG=/storage/.config/selftest
+if [ -e "$CFG/done" ] || [ ! -f "$CFG/run.sh" ]; then
+	rm -f /storage/.config/autostart/zz-selftest
+	exit 0
+fi
+systemd-run --unit=archr-selftest --no-block /bin/bash "$CFG/run.sh" > /dev/null 2>&1 ||
+	{ setsid nohup /bin/bash "$CFG/run.sh" > /dev/null 2>&1 < /dev/null & }
+exit 0
