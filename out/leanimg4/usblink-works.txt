@@ -8,3 +8,4 @@ PING 10.55.0.1 (10.55.0.1): 56 data bytes
 round-trip min/avg/max/stddev = 0.838/0.867/0.890/0.022 ms
     +-o R36S (USB network)@02100000  <class IOUSBHostDevice, id 0x1001256b1, registered, matched, active, busy 0 (64 ms), retain 54>
 ssh via tools/r36ssh: Linux 7.1.2, key login works, Sun Dec  6 18:12:39 CET 2026
+scp 20 MB over the USB link: 5.3 s (about 3.8 MB/s), file arrived, Sun Dec  6 18:13:42 CET 2026

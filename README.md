@@ -69,3 +69,7 @@ Replace systemd with a small init, smaller rootfs, Wi-Fi/battery without polling
 Keywords: R36S, RK3326, dArkOS, dArkOSen, ROCKNIX, retro handheld, Linux 7 kernel, device tree, rk817 audio, EmulationStation alternative, SD card image.
 
 Licence: MIT (see LICENSE). `stb_image.h` and `font8x8_basic.h` are public domain.
+
+## Support
+
+If this project helps you, you can support it on Ko-fi: https://ko-fi.com/zfaka
