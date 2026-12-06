@@ -12,6 +12,7 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
+INI = os.path.basename(img).startswith('leanimg4-initrd')   # no-udev initrd on BOOT, old one kept as initrd.stock
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
 man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
 fs, t = B.open_default(img, P2)
@@ -205,6 +206,7 @@ if V4:
     chk('K01 layout unchanged: p1 start 32768, p2 start 237568, p2 length 6451200 sectors, image size = leanimg3', pt[0][0] == 32768 and pt[1][0] == 237568 and pt[1][1] == 6451200 and os.path.getsize(img) == 3424649216, str(pt))
     # K02 BOOT: new kernel files equal the staged files
     bsha = {n: mt('mtype', '::' + n) for n in ('Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini')}
+    if INI: bsha['initrd'] = mt('mtype', '::initrd.stock')   # K02 compares the kernel-set initrd.7 with the OLD initrd, BT07 checks the new one
     want = {'Image': CARD + '/Image.7', 'initrd': CARD + '/initrd.7', 'rk3326-y3506.dtb': CARD + '/rk3326-y3506.dtb', 'boot.ini': os.path.join(HERE, 'boot.ini')}
     bad = [n for n, f in want.items() if bsha[n] is None or sha(bsha[n]) != sha(open(f, 'rb').read())]
     chk('K02 BOOT Image, initrd, rk3326-y3506.dtb equal the kernel set (sha256) and boot.ini equals tools/leanimg4/boot.ini', not bad, 'Image %s initrd %s dtb %s' % tuple(sha(bsha[n])[:12] for n in ('Image', 'initrd', 'rk3326-y3506.dtb')) if not bad else str(bad))
@@ -215,7 +217,7 @@ if V4:
     # K03 BOOT: exactly the wanted file set, no 4.4 / selector / flag files
     top = [l.strip().lstrip(':/') for l in (mt('mdir', '-b', '::') or b'').decode().split('\n') if l.strip()]
     HW = ['rk3326-odroidgo3-linux.dtb', 'rk3326-odroidgo2-linux.dtb', 'rk3326-odroidgo2-linux-v11.dtb', 'rk3326-anbernic-rg351v.dtb', 'rk3326-gameconsole-r33s.dtb', 'rk3326-gameforce-chi.dtb', 'rk3326-magicx-xu10.dtb', 'rk-kernel.dtb']
-    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW)
+    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set())
     chk('K03 BOOT holds only: %s (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/)' % ' '.join(sorted(wantset)), {x.lower().rstrip('/') for x in top} == {x.lower() for x in wantset}, str(sorted(set(top) ^ wantset)))
     free = (mt('mdir', '::') or b'').decode().strip().split('\n')[-1]
     fb = int(''.join(c for c in free.split('bytes')[0] if c.isdigit()) or 0)
@@ -258,6 +260,36 @@ if V4:
     tmu = lines_of('/etc/systemd/system/tmp.mount')
     chk('BT06 /etc/systemd/system/tmp.mount: copy of the stock unit without After=swap.target (that edge pulled zram_autostart, so basic.target, in front of the menu); still mounts tmpfs on /tmp',
         'Where=/tmp' in tmu and 'What=tmpfs' in tmu and 'Type=tmpfs' in tmu and 'Before=local-fs.target umount.target' in tmu and not any('swap' in l and l.startswith(('After=', 'Requires=', 'Wants=')) for l in tmu), str(tmu)[:200])
+    if INI:
+        import zlib
+        lz = os.path.join(d, 'lzoz')
+        if not os.path.exists(lz): subprocess.run(['cc', '-O2', '-I/opt/homebrew/include', os.path.join(REPO, 'tools/kernel7/lzoz.c'), '-L/opt/homebrew/lib', '-llzo2', '-o', lz], check=True)
+        def initrd_cpio(raw):
+            h = struct.unpack('>IIIIIIIBBBB', raw[:32]); hh = bytearray(raw[:64]); hh[4:8] = b'\0\0\0\0'
+            okh = h[0] == 0x27051956 and zlib.crc32(bytes(hh)) == h[1] and zlib.crc32(raw[64:]) == h[6] and h[3] == len(raw) - 64 and h[10] == 0
+            tmp = os.path.join(d, 'bt07.lzo'); open(tmp, 'wb').write(raw[64:]); subprocess.run([lz, 'd', tmp, tmp + '.cpio'], check=True)
+            c = open(tmp + '.cpio', 'rb').read(); os.remove(tmp); os.remove(tmp + '.cpio')
+            ents = {}; p = 0; pd = lambda x: (x + 3) & ~3
+            while True:
+                f = [int(c[p + 6 + 8 * i:p + 14 + 8 * i], 16) for i in range(13)]; nsz, fsz = f[11], f[6]
+                nm = c[p + 110:p + 109 + nsz].decode(); e = pd(p + 110 + nsz) + pd(fsz)
+                if nm == 'TRAILER!!!': break
+                ents[nm] = (c[p:e], c[pd(p + 110 + nsz):pd(p + 110 + nsz) + fsz]); p = e
+            return okh, ents
+        okn, new = initrd_cpio(mt('mtype', '::initrd') or b'\0' * 64)
+        oko, old = initrd_cpio(mt('mtype', '::initrd.stock') or b'\0' * 64)
+        rep = {'scripts/init-top/ORDER', 'scripts/init-bottom/udev'}
+        same = all(new[n][0] == old[n][0] for n in new if n not in rep) and set(new) == set(old) - {'scripts/init-top/udev'}
+        bu = new.get('scripts/init-bottom/udev', (b'', b''))[1]
+        ordok = True
+        for o in [n for n in new if n.endswith('/ORDER')]:
+            for sc in [l.split()[0][1:] for l in new[o][1].decode().split('\n') if l.startswith('/scripts/')]: ordok = ordok and sc in new
+        chk('BT07 initrd on BOOT (no-udev): header and data crc ok, LZO decodes, cpio has no scripts/init-top/udev, init-top/ORDER does not name udev, init-bottom/udev only moves /dev (mount -n -o move /dev ${rootmnt}/dev, no udevadm), every script in every ORDER file exists, all other entries byte-identical to initrd.stock, /init present',
+            okn and oko and same and 'scripts/init-top/udev' not in new and b'init-top/udev' not in new['scripts/init-top/ORDER'][1] and b'udevadm' not in bu and b'mount -n -o move /dev "${rootmnt:?}/dev"' in bu and ordok and 'init' in new, str((okn, oko, same, ordok)))
+        stock_k = open(CARD + '/initrd.7', 'rb').read()
+        ini8 = (mt('mtype', '::boot.ini') or b'').decode(); ext8 = (mt('mtype', '::extlinux/extlinux.conf') or b'').decode()
+        chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256); boot.ini and extlinux.conf load exactly `initrd` (no initrd.stock named); new initrd not larger than the old one',
+            mt('mtype', '::initrd.stock') == stock_k and 'initrd.stock' not in ini8 + ext8 and ini8.count('initrd') == 1 and ext8.count('INITRD /initrd') == 1 and len(mt('mtype', '::initrd')) <= len(stock_k), str((len(mt('mtype', '::initrd')), len(stock_k))))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))
