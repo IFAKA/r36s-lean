@@ -10,6 +10,7 @@ import argparse, hashlib, os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import vmrun
 REPO = os.path.dirname(os.path.dirname(HERE)); OUT = os.path.join(REPO, 'out/leanimg4')
+FAST = ('r36-fastinit', 'r36-fastinit-main', 'r36-es-adopt')   # the BOOTTIME block fetches these from /x/NAME
 P1 = 32768 * 512; P2 = 237568 * 512; WIN = 6451200 * 512
 DEFAULT_BASE = '/Users/faka/code/.lanes/r36s/final/out/leanimg4/leanimg4-final4.img'
 
@@ -26,7 +27,7 @@ mount -o compress-force=zlib:9,noatime,nospace_cache /dev/vda /m || echo MOUNT-F
 '''
 POST = r'''
 wget -q -O /tmp/fe.sh $H/x/r36-frontend.sh && cat /tmp/fe.sh > /m/usr/local/bin/r36-frontend.sh && echo FRONTEND-OK
-printf 'variant: boottime (settle cut, early menu, loglevel 3)\n' >> /m/etc/r36-build-id
+printf 'variant: boottime (settle cut, early menu, loglevel 3, r36-fastinit when boot.ini has init=)\n' >> /m/etc/r36-build-id
 ls -l /m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf
 echo BOOTTIME-OK
 sync; btrfs filesystem sync /m; umount /m
@@ -36,18 +37,18 @@ echo JOB-OK
 '''
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); a = ap.parse_args()
-    img = os.path.join(OUT, 'leanimg4-boottime.img'); tmp = img + '.part'
+    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (the no-initrd image: --base leanimg4-initrd.img --name fast)'); a = ap.parse_args()
+    img = os.path.join(OUT, 'leanimg4-%s.img' % a.name); tmp = img + '.part'
     os.makedirs(OUT, exist_ok=True)
     free = shutil.disk_usage('/').free / 2**30
     assert free > 6, 'not enough free disk: %.1f GiB' % free
     if os.path.exists(tmp): os.remove(tmp)
     subprocess.run(['cp', '-c', a.base, tmp], check=True)
-    logf = os.path.join(OUT, 'vm-boottime.log')
+    logf = os.path.join(OUT, 'vm-%s.log' % a.name)
     fe = open(os.path.join(HERE, 'payload/r36-frontend.sh'), 'rb').read()
-    rc = vmrun.run_job(os.path.join(OUT, 'vm'), PRE + block() + POST, disks=[(tmp, P2, WIN)], routes={'/x/r36-frontend.sh': lambda w: w.write(fe)}, mem_mb=2048, cpus=4, log=logf, timeout=900)
+    rc = vmrun.run_job(os.path.join(OUT, 'vm'), PRE + block() + POST, disks=[(tmp, P2, WIN)], routes={'/x/r36-frontend.sh': lambda w: w.write(fe), **{'/x/' + n: (lambda n=n: (lambda w: w.write(open(os.path.join(HERE, 'payload', n), 'rb').read())))() for n in FAST}}, mem_mb=2048, cpus=4, log=logf, timeout=900)
     txt = open(logf, 'rb').read().decode(errors='replace'); print('VM rc', rc, logf)
-    assert 'JOB-OK' in txt and 'BOOTTIME-OK' in txt and 'FRONTEND-OK' in txt and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt, 'VM job failed: ' + logf
+    assert 'JOB-OK' in txt and 'BOOTTIME-OK' in txt and 'FRONTEND-OK' in txt and all(x in txt for x in ('FASTINIT-OK', 'FASTINIT-MAIN-OK', 'ES-ADOPT-OK')) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt, 'VM job failed: ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(a.base)
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
     for src, dst in (('boot.ini', '::boot.ini'), ('payload/extlinux.conf', '::extlinux/extlinux.conf')):
@@ -57,6 +58,6 @@ def main():
     h = hashlib.sha1(); s = hashlib.sha256()
     with open(img, 'rb') as f:
         for c in iter(lambda: f.read(1 << 24), b''): h.update(c); s.update(c)
-    open(img + '.sha256', 'w').write('%s  out/leanimg4/leanimg4-boottime.img\n' % s.hexdigest())
+    open(img + '.sha256', 'w').write('%s  out/leanimg4/leanimg4-%s.img\n' % (s.hexdigest(), a.name))
     print('IMAGE', img, os.path.getsize(img), 'sha1', h.hexdigest(), 'sha256', s.hexdigest())
 main()

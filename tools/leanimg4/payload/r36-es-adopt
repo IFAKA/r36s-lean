@@ -1,0 +1,44 @@
+#!/bin/sh
+# r36-es-adopt: emulationstation.service uses this instead of starting r36-frontend.sh itself.
+# r36-fastinit (before systemd) already started the menu supervisor; its pid is in /run/r36-fastinit/frontend.pid.
+#   r36-es-adopt move  (ExecStartPre=+, root): move the supervisor and everything in its session into this unit's cgroup, so stop, restart and shutdown
+#                      of the unit end the menu as before (the unit's processes are the menu's processes).
+#   r36-es-adopt run   (ExecStart, user ark): the supervisor runs: wait for it (this process is the unit's main process). It is gone: if the system is going
+#                      down exit 0 (power off or reboot asked by the menu), else start r36-frontend.sh here, the old way. No supervisor from the start
+#                      (early start failed, or a later restart of the unit): the same, start it here.
+# Never leaves the menu out: every failing branch ends in `exec r36-frontend.sh`.
+D=/run/r36-fastinit
+FE=/usr/local/bin/r36-frontend.sh
+p=$(cat $D/frontend.pid 2>/dev/null)
+alive() {
+  [ -n "$p" ] && [ -r /proc/$p/cmdline ] || return 1
+  case $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null) in *r36-frontend.sh*) return 0 ;; esac
+  return 1
+}
+case "$1" in
+move)
+  alive || exit 0
+  # first field after the closing bracket of the command name in /proc/PID/stat: state ppid pgrp session
+  cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+  [ -w "$cg/cgroup.procs" ] || exit 0
+  n=0
+  for f in /proc/[0-9]*/stat; do
+    read -r line 2>/dev/null < "$f" || continue
+    set -- ${line##*) }
+    [ "$4" = "$p" ] || continue
+    q=${f#/proc/}; q=${q%/stat}
+    echo "$q" > "$cg/cgroup.procs" 2>/dev/null && n=$((n + 1))
+  done
+  echo "r36-es-adopt: moved $n processes of the menu session $p into $cg" > /dev/kmsg 2>/dev/null
+  ;;
+run)
+  trap 'exit 0' TERM
+  if alive; then
+    tail --pid="$p" -f /dev/null
+    if [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; then exit 0; fi
+    echo "r36-es-adopt: the menu supervisor ended while the system is up, starting it again" > /dev/kmsg 2>/dev/null
+  fi
+  exec $FE
+  ;;
+*) echo "usage: r36-es-adopt move|run" >&2; exit 2 ;;
+esac
