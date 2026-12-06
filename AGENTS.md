@@ -30,6 +30,9 @@ Own repo. The console is a genuine R36S (RK3326, 640x480). Related repos in the 
 - The owner is not the tester: find bugs in `sim` first; hand over one finished image with one copy command and a `Proof:` line.
 - Writing a card: `sdflash` (`sudo ./flash.sh diskN`). Never touch a disk that is not the SD reader (8-130 GB).
 
+## USB link WORKS (checked 2026-12-06, usbdev3 image)
+- With a USB-A to USB-C cable (A end into the Mac through a C-to-A adapter, C end in the console's OTG port, plugged before power on) the Mac lists "R36S (USB network)", the console is 10.55.0.1, the Mac gets 10.55.0.2, `ssh ark@10.55.0.1` works (password `ark`, Mac key installed). The trace shows `udc=configured` with `bvalid=0`, so that reading is not the VBUS test. Earlier failed runs: A end not seated (the sections below are the history). Proof: `out/leanimg4/usblink-works.txt`. Command: `tools/r36ssh [cmd]`.
+
 ## USB link to the Mac (device mode), checked 2026-12-06
 - Image `usbdev2` (flag file `r36-usbdev` on BOOT, trace marker `r36-fastinit-trace`) logs the USB state at 25/60/120 s. Console trace: `out/leanimg4/console-trace-usbdev2.txt`.
 - With a USB-C to USB-C cable plugged at 30-50 s after power on: usb2phy `bvalid` interrupt count 0 in all 8 snapshots (to 163 s), GRF register 0x120 unchanged (`000808c8`), `dwc2_wait_for_mode: Couldn't set device mode` 3 times, UDC `not attached`. The console never sees VBUS on that port.

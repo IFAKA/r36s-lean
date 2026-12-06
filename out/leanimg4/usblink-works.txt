@@ -1,0 +1,10 @@
+PING 10.55.0.1 (10.55.0.1): 56 data bytes
+64 bytes from 10.55.0.1: icmp_seq=0 ttl=64 time=0.890 ms
+64 bytes from 10.55.0.1: icmp_seq=1 ttl=64 time=0.873 ms
+64 bytes from 10.55.0.1: icmp_seq=2 ttl=64 time=0.838 ms
+
+--- 10.55.0.1 ping statistics ---
+3 packets transmitted, 3 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.838/0.867/0.890/0.022 ms
+    +-o R36S (USB network)@02100000  <class IOUSBHostDevice, id 0x1001256b1, registered, matched, active, busy 0 (64 ms), retain 54>
+ssh via tools/r36ssh: Linux 7.1.2, key login works, Sun Dec  6 18:12:39 CET 2026
