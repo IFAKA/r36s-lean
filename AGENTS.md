@@ -29,3 +29,10 @@ Own repo. The console is a genuine R36S (RK3326, 640x480). Related repos in the 
 ## Rules
 - The owner is not the tester: find bugs in `sim` first; hand over one finished image with one copy command and a `Proof:` line.
 - Writing a card: `sdflash` (`sudo ./flash.sh diskN`). Never touch a disk that is not the SD reader (8-130 GB).
+
+## USB link to the Mac (device mode), checked 2026-12-06
+- Image `usbdev2` (flag file `r36-usbdev` on BOOT, trace marker `r36-fastinit-trace`) logs the USB state at 25/60/120 s. Console trace: `out/leanimg4/console-trace-usbdev2.txt`.
+- With a USB-C to USB-C cable plugged at 30-50 s after power on: usb2phy `bvalid` interrupt count 0 in all 8 snapshots (to 163 s), GRF register 0x120 unchanged (`000808c8`), `dwc2_wait_for_mode: Couldn't set device mode` 3 times, UDC `not attached`. The console never sees VBUS on that port.
+- Kernel reading (helper, Linux v7.1): the usb2phy otg-port driver powers the PHY off 6 s after init when no VBUS; only a bvalid IRQ or ID low powers it again. So device mode needs VBUS at the port.
+- NOT CHECKED: a C-to-C cable gives no VBUS unless the console port has CC resistors (Rd). Test: USB-A end (always 5 V) into the Mac, C end into the OTG port, plugged BEFORE power on. Fallback experiment: dtb `rk3326-y3506-peri.dtb` (dr_mode peripheral, forces B-session valid; no Wi-Fi stick in that port).
+- Phone with the same cable and Mac works (ioreg, adb), so Mac, port and cable are fine.
