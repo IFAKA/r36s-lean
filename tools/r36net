@@ -1,0 +1,22 @@
+#!/bin/sh
+# Give the console internet through the Mac over the USB link (NAT). Not saved: gone after reboot / "off".
+#   sudo tools/r36net on     Mac: IP forwarding + pf NAT 10.55.0.0/24 -> default interface; console: route + DNS
+#   sudo tools/r36net off    undo both
+#   tools/r36net test        ping 1.1.1.1 and resolve a name from the console
+[ "$1" = test ] || [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 2; }
+IF=$(route -n get default | awk '/interface:/{print $2}')
+A=com.apple/r36net
+SSH="ssh -o ConnectTimeout=5 ark@10.55.0.1"
+case "$1" in
+  on)  sysctl -w net.inet.ip.forwarding=1 >/dev/null
+       echo "nat on $IF inet from 10.55.0.0/24 to any -> ($IF)" | pfctl -a $A -f - 2>&1 | grep -v "^$"
+       pfctl -E 2>&1 | grep -i "token\|enabled"
+       $SSH "echo ark | sudo -S sh -c 'ip route replace default via 10.55.0.2 dev usb0; printf \"nameserver 1.1.1.1\nnameserver 8.8.8.8\n\" > /etc/resolv.conf'" 2>&1 | grep -v password
+       echo "on via $IF" ;;
+  off) sysctl -w net.inet.ip.forwarding=0 >/dev/null
+       pfctl -a $A -F all 2>&1 | grep -v "^$"
+       $SSH "echo ark | sudo -S ip route del default via 10.55.0.2 dev usb0" 2>&1 | grep -v password
+       echo off ;;
+  test) $SSH 'ping -c2 -W3 1.1.1.1 | tail -2; getent hosts github.com || echo "dns: FAIL"' ;;
+  *) sed -n 2,6p "$0"; exit 2 ;;
+esac

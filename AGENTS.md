@@ -45,3 +45,4 @@ Own repo. The console is a genuine R36S (RK3326, 640x480). Related repos in the 
 ## Dev link tool (checked 2026-12-06)
 - `tools/r36sync push|pull|run|games|speed|backup` sends only changed files over the USB link (rsync; Mac has openrsync 2.6.9, so no `--info`). Measured: upload 8.9 MB/s, download 14.1 MB/s (20 MB, plain ssh; the earlier 3.8 MB/s included scp setup). UDC speed `high-speed` (USB 2.0, 480 Mbit/s). An unchanged second push sends 61 bytes. Cipher choice does not help (aes128-gcm 9.6, chacha 8.7 MB/s).
 - Games card is /roms2 (14 of 15 GB used, 855 MB free on 2026-12-06): `games` will fill it.
+- `sudo tools/r36net on|off`, `tools/r36net test`: internet for the console through the Mac (IP forwarding + pf NAT, route + DNS on the console; not saved). Checked 2026-12-06: ping 1.1.1.1 0% loss (9 ms), github.com resolves, HTTPS download from github.com 200 OK at 2.4 MB/s. Wi-Fi stick not needed. Run `off` when done (the Mac keeps forwarding on until then).
