@@ -3,7 +3,7 @@
 usage: fasttest.py mods-check                      the test modules tar exists (initrdtest.py mods makes it)
        fasttest.py prep IMG NAME [VARIANT]          APFS clone out/leanimg4/vmtest/scratch-NAME.img of IMG + test-only files (below); VARIANT breaks r36-fastinit-main
        fasttest.py run IMG NAME LABEL [SCENARIO] [recovery]   boot the clone; logs out/leanimg4/vmtest/LABEL.log; prints the checks and the times
-SCENARIO: flags (default: es-restart, then es-shutdown), sysrestart (es-sysrestart, reboot).   VARIANT: ok crash missing hang early delay (what is wrong with r36-fastinit-main).
+SCENARIO: flags (default: es-restart, then es-shutdown), sysrestart (es-sysrestart, reboot), hold (stay up 75 s so the 25 s and 60 s trace dumps run, then power off).   VARIANT: ok vcs crash missing hang early delay (what is wrong with r36-fastinit-main).
 Boot path in the VM: the Alpine virt kernel (7.3.7, not the console's 7.1.2) has virtio and btrfs as modules, so the kernel needs an initrd that loads them. That bridge initrd is
 TEST ONLY: it is the image's own `initrd` file (the no-udev one, kept on BOOT) + modules (initrdtest.test_initrd), for the old AND the new image; the real console boots the new image
 with NO initrd. The command line of a new-style run adds init=/sbin/r36-fastinit, which the bridge initrd hands to run-init. Time of "init start" is therefore the first line of the
@@ -41,6 +41,10 @@ c system-running=$(systemctl is-system-running)
 while read -r l; do c "stublog $l"; done < /tmp/stub.log
 c "perm-at-menu-start: $(cat /tmp/stub.perm 2>&1 | head -1)"
 c "udevadm-info: $(udevadm info -q property -n /dev/input/event0 2>&1 | grep -c .) properties; udevd-unit=$(systemctl is-active systemd-udevd) trigger=$(systemctl show systemd-udev-trigger -p Result --value) udevd-result=$(systemctl show systemd-udevd -p Result --value)"
+echo VCSTEST > /dev/tty1; c "vcs-selftest: $(grep -ao VCSTEST /dev/vcs1 | wc -l) head=$(head -c 300 /dev/vcs1 2>&1 | tr -c '[:print:]' '.')"
+c "vcs1 (the tty1 screen text): wrapper-start=$(grep -ao 'wrapper start' /dev/vcs1 2>/dev/null | wc -l) exec-systemd=$(grep -ao 'wrapper: exec systemd' /dev/vcs1 2>/dev/null | wc -l) main-start=$(grep -ao 'main start' /dev/vcs1 2>/dev/null | wc -l)"
+c "ttydev: $(ls -l /dev/tty1 /dev/vcs1 /dev/console 2>&1 | tr '\n' ';') fb=$(ls /dev/fb0 2>&1) vtconsole=$(cat /sys/class/tty/console/active 2>&1)"
+c "boot-mount: $(grep ' /boot ' /proc/mounts | head -1)"
 c fastinit-state=$(ls /run/r36-fastinit 2>&1 | tr '\n' ' ')
 c boot-ran-recovery=$([ -e /boot/recovery.ran ] && echo yes || echo no)
 c es-active=$(systemctl is-active emulationstation) es-mainpid=$(systemctl show emulationstation -p MainPID --value) es-cgroup=$(systemctl show emulationstation -p ControlGroup --value)
@@ -56,6 +60,9 @@ if [ "$scen" = sysrestart ]; then
   c ACTION touch es-sysrestart, TERM the menu
   runuser -u ark -- touch /tmp/es-sysrestart; pkill -TERM -f r36-stubmenu
   sleep 40; c REBOOT-NOT-DONE; systemctl reboot --force --force
+fi
+if [ "$scen" = hold ]; then
+  sleep 75; c HOLD-END; systemctl poweroff --force --force
 fi
 before=$(wc -l < /tmp/stub.log)
 c ACTION touch es-restart, TERM the menu
@@ -98,6 +105,8 @@ def prep(img, name, variant='ok'):
     if variant != 'ok':
         if variant == 'delay':   # the real wrapper plus a 6 s sleep before the exec of systemd: the menu supervisor and the stub (sudo) run with no systemd for 6 s
             job += "sed -i 's#^exec /usr/lib/systemd/systemd#sleep 6; exec /usr/lib/systemd/systemd#' /r/usr/sbin/r36-fastinit; grep -c '^sleep 6' /r/usr/sbin/r36-fastinit\n"
+        elif variant == 'vcs':   # test only: the wrapper prints the text of the tty1 screen (/dev/vcs1) to the kernel log just before the exec of systemd (proves the trace lines reach tty1)
+            job += "sed -i 's#^exec /usr/lib/systemd/systemd#echo \"VCSDUMP: $(tr -c \"[:print:]\" \" \" < /dev/vcs1 | tr -s \" \")\" > /dev/kmsg; &#' /r/usr/sbin/r36-fastinit; grep -c VCSDUMP /r/usr/sbin/r36-fastinit\n"
         elif variant == 'udevkill':   # the real main killed right after the early udevd started: r36-fastinit must stop that udevd before systemd starts systemd-udevd.service
             job += "sed -i 's#^.*udevadm trigger --action=add.*$#kill -9 $$#' /r/usr/local/sbin/r36-fastinit-main; grep -c '^kill -9' /r/usr/local/sbin/r36-fastinit-main\n"
         elif variant == 'fulltrig':   # cost comparison: the early trigger for ALL devices instead of the five subsystems

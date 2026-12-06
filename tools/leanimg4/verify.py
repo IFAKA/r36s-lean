@@ -12,8 +12,10 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
-FAST = os.path.basename(img).startswith('leanimg4-fast')   # no initrd on the kernel path, init=/sbin/r36-fastinit (BT09 and later); the no-udev initrd file and initrd.stock stay on BOOT
-INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast'))   # no-udev initrd on BOOT, old one kept as initrd.stock
+FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace'))   # no initrd on the kernel path, init=/sbin/r36-fastinit (BT09 and later); the no-udev initrd file and initrd.stock stay on BOOT
+INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace'))
+TRACE = os.path.basename(img).startswith('leanimg4-trace')   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
+# (INI above: no-udev initrd on BOOT, old one kept as initrd.stock)
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
 man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
 fs, t = B.open_default(img, P2)
@@ -159,7 +161,7 @@ if V3:
         same.append(x in nodes and x in bn and rd(x) == bn[x][2].read_bytes(bn[x][0]))
     chk('U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2', all(same), str([i for i, k in enumerate(same) if not k]))
     ad, rm_ = sorted(set(nodes) - set(bn)), sorted(set(bn) - set(nodes))
-    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/systemd/system/((gpu-freq|gamma-persist)\.service\.d(/wait\.conf)?|(emulationstation|recovery-check|r36-hpatt)\.service\.d(/early\.conf)?|tmp\.mount)|/etc/systemd/system/emulationstation\.service\.d/adopt\.conf|/usr/sbin/r36-fastinit|/usr/local/sbin(/r36-fastinit-main)?|/usr/local/bin/r36-es-adopt|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/usr/local/bin/r36-hpatt\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?r36-hpatt\.service|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
+    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/systemd/system/((gpu-freq|gamma-persist)\.service\.d(/wait\.conf)?|(emulationstation|recovery-check|r36-hpatt)\.service\.d(/early\.conf)?|tmp\.mount)|/etc/systemd/system/emulationstation\.service\.d/adopt\.conf|/usr/sbin/r36-fastinit|/usr/local/sbin(/r36-fastinit-main|/r36-fastinit-tr)?|/usr/local/bin/r36-es-adopt|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/usr/local/bin/r36-hpatt\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?r36-hpatt\.service|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
     odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p)) and not (BIS and p in BISP)]
     chk('R01c (leanimg3) node set differs from leanimg2 only by explained paths: %d added, %d removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0)' % (len(ad), len(rm_)), not odd, str(odd[:5]))
     bv = rd('/usr/local/bin/boot_volume.sh')
@@ -218,7 +220,7 @@ if V4:
     # K03 BOOT: exactly the wanted file set, no 4.4 / selector / flag files
     top = [l.strip().lstrip(':/') for l in (mt('mdir', '-b', '::') or b'').decode().split('\n') if l.strip()]
     HW = ['rk3326-odroidgo3-linux.dtb', 'rk3326-odroidgo2-linux.dtb', 'rk3326-odroidgo2-linux-v11.dtb', 'rk3326-anbernic-rg351v.dtb', 'rk3326-gameconsole-r33s.dtb', 'rk3326-gameforce-chi.dtb', 'rk3326-magicx-xu10.dtb', 'rk-kernel.dtb']
-    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set())
+    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set())
     chk('K03 BOOT holds only: %s (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/)' % ' '.join(sorted(wantset)), {x.lower().rstrip('/') for x in top} == {x.lower() for x in wantset}, str(sorted(set(top) ^ wantset)))
     free = (mt('mdir', '::') or b'').decode().strip().split('\n')[-1]
     fb = int(''.join(c for c in free.split('bytes')[0] if c.isdigit()) or 0)
@@ -305,7 +307,7 @@ if V4:
             and ini8.count('init=/sbin/r36-fastinit') == 1 and ext8.count('init=/sbin/r36-fastinit') == 1 and 'root=/dev/mmcblk0p2' in ini8 + ext8 and 'loglevel=3' in ini8 and 'loglevel=3' in ext8, str(booti))
         # BT10 the programs exist, executable, equal the payload; /sbin/r36-fastinit resolves; systemd is where the wrapper execs it
         ok10 = True; why = []
-        for n, path in (('r36-fastinit', '/usr/sbin/r36-fastinit'), ('r36-fastinit-main', '/usr/local/sbin/r36-fastinit-main'), ('r36-es-adopt', '/usr/local/bin/r36-es-adopt')):
+        for n, path in (('r36-fastinit', '/usr/sbin/r36-fastinit'), ('r36-fastinit-main', '/usr/local/sbin/r36-fastinit-main'), ('r36-es-adopt', '/usr/local/bin/r36-es-adopt'), ('r36-fastinit-tr', '/usr/local/sbin/r36-fastinit-tr')):
             g = path in nodes and nodes[path][1].mode & 0o170000 == 0o100000 and nodes[path][1].mode & 0o755 == 0o755 and rd(path) == pay2(n)
             if not g: ok10 = False; why.append(n)
         sbin = link('/sbin')
@@ -332,6 +334,15 @@ if V4:
         ok13 = ok13 and '/roms/r36-debug' in mn and 'fastinit-' in mn and all(x in mn for x in ('dmesg', 'ps -ef', '/dev/dri /dev/input /dev/mali0', 'is-system-running', '/tmp/r36-frontend.log', '/tmp/r36menu.log', '/tmp/r36-frontend.stdout', '$D/*')) and 'nice -n 10' in mn
         ok13 = ok13 and 'timeout 120' not in wr13 and 'timeout 30 /bin/sh $M' in wr13 and 'R36_FI_STAGE=recovery' in wr13 and 'R36_FI_STAGE=stopudev' in wr13 and 'timeout 90' in mn
         chk('BT13 early menu has device permissions: 50-udev-default.rules (input, video groups) and 60-mali-k7.rules (mali0 0666) exist; r36-fastinit-main starts udevd BEFORE the modules, triggers drm/input/misc/dma_heap/graphics, waits (3 s) until card0, joypad and mali0 are usable by ark BEFORE the menu, stops the early udevd BEFORE `done`; the wrapper limit is 30 s (no timeout 120), recovery.sh runs outside it, a left-over udevd is stopped; failed menu start dumps to /roms/r36-debug/fastinit-N.txt', ok13, str((i_ud, i_mod, i_trig, i_wait, i_sup, i_stop, i_done)))
+        # BT14 boot trace: the helper exists (BT10) and the wrapper/main call it only through child processes; the marker file r36-fastinit-trace is on BOOT in the trace image and ONLY there
+        trh = rd('/usr/local/sbin/r36-fastinit-tr').decode()
+        has_marker = mt('mtype', '::r36-fastinit-trace') is not None
+        okt = ('wstart' in trh and 'R36_TRACE' in trh and '/dev/tty1' in trh and '/dev/kmsg' in trh and '/boot/fastinit-trace.txt' in trh and '/boot/r36-fastinit-trace' in trh and '[ -e $MK ] && echo' in trh
+               and '25 60' in trh and 'dmesg' in trh and 'list-jobs' in trh and 'setsid nice -n 10' in trh and 'rw,sync' in trh)
+        okt = okt and 'TR=/usr/local/sbin/r36-fastinit-tr' in wr13 and wr13.index('$TR probe') < wr13.index('timeout 30 /bin/sh $M') and wr13.index('wrapper: exec systemd') < wr13.index('exec /usr/lib/systemd/systemd') and '$TR close' in wr13 and 'wrapper start' in trh
+        okt = okt and 'T=${R36_TRACE:-0}' in mn and 'tr() { [ "$T" = 1 ]' in mn and mn.count('[ "$T" = 1 ] ||') >= 3 and 'modprobe starts' in mn and 'early udevd starting' in mn and 'modes:' in mn
+        chk('BT14 boot trace: r36-fastinit-tr writes screen (tty1), kernel log and /boot/fastinit-trace.txt only when BOOT holds r36-fastinit-trace; wrapper probes before main and closes BOOT before systemd; main traces every step; dumps at 25 s and 60 s; marker present %s' % ('(trace image: required)' if TRACE else '(production image: must NOT exist)'),
+            okt and has_marker == TRACE, str((okt, has_marker)))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))
