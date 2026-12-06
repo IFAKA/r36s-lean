@@ -1,0 +1,32 @@
+#!/bin/sh
+# Dev link over the OTG USB cable (console 10.55.0.1). Only changed files move.
+#   tools/r36sync push SRC DEST [--delete]   Mac -> console (SRC file or dir; dir/ copies contents)
+#   tools/r36sync pull SRC DEST              console -> Mac
+#   tools/r36sync run CMD...                 run a command on the console (same as tools/r36ssh)
+#   tools/r36sync games SRC [SUBDIR]         copy a game folder/file to the games card (/roms2/SUBDIR)
+#   tools/r36sync speed                      measure upload and download MB/s
+#   tools/r36sync backup                     pull /home/ark to backup/usb-YYYYMMDD-HHMMSS (changed files only)
+H=ark@10.55.0.1
+SSH="ssh -o ConnectTimeout=5"
+RS="rsync -rtvz --partial --stats -e '$SSH'"
+here=$(cd "$(dirname "$0")/.." && pwd)
+c=$1; [ $# -gt 0 ] && shift
+case "$c" in
+  push) [ $# -ge 2 ] || { sed -n 2,9p "$0"; exit 2; }; src=$1; dst=$2; shift 2
+        eval $RS '"$@"' '"$src"' '"$H:$dst"' ;;
+  pull) [ $# -ge 2 ] || { sed -n 2,9p "$0"; exit 2; }; eval $RS '"$H:$1"' '"$2"' ;;
+  run)  exec $SSH $H "$@" ;;
+  games) [ $# -ge 1 ] || { sed -n 2,9p "$0"; exit 2; }; sub=${2:-}
+        # exFAT: no owner/perm bits, so copy times only; -z skipped for already-packed game files
+        rsync -rtv --no-perms --partial --stats -e "$SSH" "$1" "$H:/roms2/$sub/" ;;
+  speed) f=$(mktemp); head -c 20000000 /dev/urandom > "$f"
+        s=$(python3 -c 'import time;print(time.time())')
+        $SSH $H 'cat > /tmp/speed.bin' < "$f"
+        m=$(python3 -c 'import time;print(time.time())')
+        $SSH $H 'cat /tmp/speed.bin; rm -f /tmp/speed.bin' > "$f"
+        e=$(python3 -c 'import time;print(time.time())')
+        python3 -c "print('up %.1f MB/s, down %.1f MB/s (20 MB each)'%(20/($m-$s),20/($e-$m)))"; rm -f "$f" ;;
+  backup) d="$here/backup/usb-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$d"
+        eval $RS '"$H:/home/ark/"' '"$d/"' ;;
+  *) sed -n 2,9p "$0"; exit 2 ;;
+esac
