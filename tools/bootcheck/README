@@ -1,0 +1,4 @@
+Boot Check: one run, after a normal power-on, as soon as the menu shows. Run it from the menu's Tools list (same place as RAM Check).
+Writes /roms/bootcheck-<time>.txt. Send that file back.
+Before the kernel: also start a stopwatch on the power press and stop when (a) the screen first lights, (b) the menu shows. Write both numbers.
+Do not wait before running: systemd-analyze "time" is only complete after boot has finished (menu up).
