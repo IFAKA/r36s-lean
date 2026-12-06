@@ -38,8 +38,8 @@ def main():
     # boot args: snd_soc_core.pmdown_time=0 (test: does the amp go off at close?)
     P1 = 32768 * 512; tmpd = '/tmp/pcmlog-boot'; os.makedirs(tmpd, exist_ok=True)
     for src, dst, pre in (('boot.ini', '::boot.ini', ''), ('payload/extlinux.conf', '::extlinux/extlinux.conf', '')):
-        t = open(os.path.join(HERE, src)).read(); assert t.count('loglevel=7') == 1
-        o = os.path.join(tmpd, os.path.basename(src)); open(o, 'w').write(t.replace('loglevel=7', 'loglevel=7 snd_soc_core.pmdown_time=0'))
+        t = open(os.path.join(HERE, src)).read(); assert t.count('loglevel=3') == 1   # boot.ini and extlinux.conf now carry loglevel=3 (quiet screen; dmesg and ttyS2 keep everything) and pmdown_time=0 already
+        o = os.path.join(tmpd, os.path.basename(src)); open(o, 'w').write(t if 'snd_soc_core.pmdown_time=0' in t else t.replace('loglevel=3', 'loglevel=3 snd_soc_core.pmdown_time=0'))
         subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (tmp, P1), o, dst], check=True)
     os.replace(tmp, img)
     h = hashlib.sha256()
