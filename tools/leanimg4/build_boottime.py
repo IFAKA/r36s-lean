@@ -8,6 +8,7 @@ Same btrfs edit path as build4.py (Alpine VM job, vmrun). The base image is neve
 Usage: build_boottime.py [--base IMG] [--name NAME] [--trace]
        build_boottime.py --usbdev --name usbdev [--ssh-key PUBKEY] [--base IMG]
        build_boottime.py --usbdev --diag --name usbdev2 --base out/leanimg4/leanimg4-roms2.img   (the USB diagnostic image, see --diag)
+       build_boottime.py --usbdev --diag --keeper --name usbdev3 --base out/leanimg4/leanimg4-usbdev2.img   (usbdev2 + the PHY keeper in r36-usbdev; default dtb = peripheral, host dtb kept as rk3326-y3506-host.dtb)
   --usbdev: the OPTION image "console over the OTG USB-C cable" (default base out/leanimg4/leanimg4-fast4.img, the production image is not touched; the boot-time block is NOT run again).
     Adds payload/r36-usbdev + r36-usbdev.service (enabled), r36-usbdev-sshd.service (sshd on 10.55.0.1 only), r36-usbdev-dhcp.service (dnsmasq DHCP on usb0 only), an NM unmanaged-devices file for usb0,
     the flag file r36-usbdev on BOOT, and a dtb with u2phy_otg okay (tools/kernel7/mkdtb7.py --otg-phy, built here). --ssh-key PATH installs that public key as /home/ark/.ssh/authorized_keys (600, uid 1000).
@@ -84,7 +85,7 @@ def build_usbdev(a):
     rk = '/Users/faka/code/.lanes/r36s/kernel7/out/kernel7/stage/r36s.dtb'
     stock = '/Users/faka/code/mine/hardware/r36s/r36s/bo2-port/backup/BOOT_files/rk3326-r35s-linux.dtb'
     subprocess.run(['python3', '-I', os.path.join(REPO, 'tools/kernel7/mkdtb7.py'), '--otg-phy', rk, stock, dtb], check=True, stdout=subprocess.DEVNULL)
-    if a.diag: subprocess.run(['python3', '-I', os.path.join(REPO, 'tools/kernel7/mkdtb7.py'), '--otg-phy', '--otg-peripheral', rk, stock, peri], check=True, stdout=subprocess.DEVNULL)
+    if a.diag or a.keeper: subprocess.run(['python3', '-I', os.path.join(REPO, 'tools/kernel7/mkdtb7.py'), '--otg-phy', '--otg-peripheral', rk, stock, peri], check=True, stdout=subprocess.DEVNULL)
     if os.path.exists(tmp): os.remove(tmp)
     subprocess.run(['cp', '-c', base, tmp], check=True)
     logf = os.path.join(OUT, 'vm-%s.log' % a.name)
@@ -99,7 +100,11 @@ def build_usbdev(a):
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
     flag = os.path.join(dd, 'r36-usbdev.flag'); open(flag, 'wb').close()   # empty file = NCM
     mk = os.path.join(dd, 'r36-fastinit-trace.marker'); open(mk, 'wb').close()
-    for src, dst in ((dtb, '::rk3326-y3506.dtb'), (flag, '::r36-usbdev')) + (((mk, '::r36-fastinit-trace'), (peri, '::rk3326-y3506-peri.dtb')) if a.diag else ()):
+    if a.keeper:   # usbdev3: the peripheral dtb is the default, the host dtb is kept as rk3326-y3506-host.dtb, the usbdev2 spare peri dtb is removed
+        files = ((peri, '::rk3326-y3506.dtb'), (dtb, '::rk3326-y3506-host.dtb'), (flag, '::r36-usbdev'), (mk, '::r36-fastinit-trace'))
+        subprocess.run(['mdel', '-i', '%s@@%d' % (tmp, P1), '::rk3326-y3506-peri.dtb'], env=env)
+    else: files = ((dtb, '::rk3326-y3506.dtb'), (flag, '::r36-usbdev')) + (((mk, '::r36-fastinit-trace'), (peri, '::rk3326-y3506-peri.dtb')) if a.diag else ())
+    for src, dst in files:
         subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (tmp, P1), src, dst], check=True, env=env)
     os.replace(tmp, img)
     h = hashlib.sha256()
@@ -109,7 +114,7 @@ def build_usbdev(a):
     print('IMAGE', img, os.path.getsize(img), 'sha256', h.hexdigest(), 'ssh-key', 'installed' if key else 'none')
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--trace', action='store_true', help='add the marker file r36-fastinit-trace on BOOT (diagnostic image)'); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (production: --base out/leanimg4/leanimg4-initrd.img --name fast4; boot.ini and extlinux.conf load the no-udev initrd AND carry init=/sbin/r36-fastinit)'); ap.add_argument('--usbdev', action='store_true', help='option image: console over the OTG USB-C cable'); ap.add_argument('--diag', action='store_true', help='with --usbdev: USB diagnostics (usbdev2)'); ap.add_argument('--ssh-key', help='public key file to install for user ark (--usbdev)'); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--trace', action='store_true', help='add the marker file r36-fastinit-trace on BOOT (diagnostic image)'); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (production: --base out/leanimg4/leanimg4-initrd.img --name fast4; boot.ini and extlinux.conf load the no-udev initrd AND carry init=/sbin/r36-fastinit)'); ap.add_argument('--usbdev', action='store_true', help='option image: console over the OTG USB-C cable'); ap.add_argument('--diag', action='store_true', help='with --usbdev: USB diagnostics (usbdev2)'); ap.add_argument('--keeper', action='store_true', help='with --usbdev --diag: usbdev3 (PHY keeper, peripheral dtb as the default dtb)'); ap.add_argument('--ssh-key', help='public key file to install for user ark (--usbdev)'); a = ap.parse_args()
     if a.usbdev: return build_usbdev(a)
     img = os.path.join(OUT, 'leanimg4-%s.img' % a.name); tmp = img + '.part'
     os.makedirs(OUT, exist_ok=True)

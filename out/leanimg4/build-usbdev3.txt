@@ -1,0 +1,3 @@
+VM rc 0 /Users/faka/code/mine/hardware/r36s/r36s/.lanes/os/boottime/out/leanimg4/vm-usbdev3.log
+IMAGE /Users/faka/code/mine/hardware/r36s/r36s/.lanes/os/boottime/out/leanimg4/leanimg4-usbdev3.img 3424649216 sha256 f710af1cbd88a779b3934f3281855ea574c27ffd029109a2ec821ae3f426e871 ssh-key none
+python3 tools/leanimg4/build_boottime.py --usbdev --diag --keeper --name     2.78s user 0.83s system 37% cpu 9.653 total

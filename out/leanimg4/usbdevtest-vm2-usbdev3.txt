@@ -1,0 +1,58 @@
+PASS V1 trace file has the 25, 60 and 120 s dumps 
+PASS V2 each dump has a USB snapshot with its sections (3 snapshots) 3
+PASS V3 r36-usbdev ran and found no UDC (VM has none) without a retry loop ['r36-usbdev: flag found, class ncm (uptime 2.71 s)', 'r36-usbdev: no configfs usb_gadget: kernel has no gadget support, nothing to do (uptime 2.71 s)', 'r36-usbdev: flag found, class ncm (uptime 2.71 s)']
+PASS V4 fsck_msdos -n on BOOT after the run rc=0 ** /Users/faka/code/mine/hardware/r36s/r36s/.lanes/os/boottime/out/leanimg4/vmtest/fastusbdev3-hold-boot.raw | ** Phase 1 
+--- first snapshot as the console would write it (VM):
+=== usb snapshot 'dump 25 s' at uptime 25.34 s
+-- /proc/interrupts (usb2phy, bvalid, id, dwc2, usb)
+-- udc
+-- usb_role
+-- gadget
+-- GRF usb2phy registers (regmap debugfs)
+no regmap debugfs for ff2c0000 (); trying busybox devmem
+0xff2c0100 0x00000000
+0xff2c0110 0x00000000
+0xff2c0114 0x00000000
+0xff2c0120 0x00000000
+-- dwc2 debugfs (only with the usbdev flag)
+- state
+cat: /sys/kernel/debug/usb/ff300000.usb/state: No such file or directory
+- params
+cat: /sys/kernel/debug/usb/ff300000.usb/params: No such file or directory
+- regdump
+cat: /sys/kernel/debug/usb/ff300000.usb/regdump: No such file or directory
+-- regulators (name state microvolts)
+-- usb0
+Device "usb0" does not exist.
+Device "usb0" does not exist.
+-- clk (usb/otg/480)
+-- dmesg usb lines
+[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x610f0000]
+[    2.713090] systemd[1]: Started r36-usbdev.service - Console over the OTG USB-C cable (usbdev image; does nothing without the file r36-usbdev on BOOT).
+[    6.928035] CHK unit r36-usbdev.service active result=success/cond=yes
+-- r36-usbdev log
+r36-usbdev: flag found, class ncm (uptime 2.71 s)
+r36-usbdev: no configfs usb_gadget: kernel has no gadget support, nothing to do (uptime 2.71 s)
+== /tmp/r36-frontend.log
+09:30:37 led: status off (menu up)
+09:30:37 led: power off (menu up)
+== /tmp/r36menu.log
+video=ok
+== /tmp/r36-frontend.stdout
+[60.56] dump 60 s: sys=starting jobs=3 frontend=2 | [   25.322136] r36-fastinit: dump 25 s: sys=starti
+=== dump at 60 s: uptime 60.56 s, kernel 7.3.7-1-virt, pid1 systemd
+== systemctl is-system-running
+starting
+== systemctl list-jobs
+JOB UNIT                             TYPE  STATE
+99  r36-roms2-rescan.service         start waiting
+98  dev-disk-by\x2dlabel-ROMS.device start running
+97  roms2.mount                      start waiting
+
+3 jobs listed.
+== dmesg (last 150)
+[    1.680082] systemd[1]: emulationstation.service: Found left-over process 574 (r36-frontend.sh) in control group while starting unit. Ignoring.
+[    1.680083] systemd[1]: emulationstation.service: This usually indicates unclean termination of a previous run, or service implementation deficiencies.
+[    1.680104] systemd[1]: emulationstation.service: Found left-over process 591 (r36-frontend.sh) in control group while starting unit. Ignoring.
+[    1.680105] systemd[1]: emulationstation.service: This usually indicates unclean termination of a previous run, or service implementation deficiencies.
+[    1.680122] systemd[1]: emulationstation.service: F

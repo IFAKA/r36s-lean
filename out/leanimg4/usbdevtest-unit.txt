@@ -1,0 +1,39 @@
+PASS U1 no flag: exit 0, no output, no gadget dir, role untouched ''
+PASS U2 flag, no UDC: exit 0 after the bounded wait (5.4 s, limit 5 s), no gadget, role still host r36-usbdev: flag found, class ncm
+r36-usbdev: no UDC (USB device controller) after 5 s: nothing to d
+PASS U3 flag + UDC: exit 0, role=device, functions/ncm.usb0 linked in configs/c.1, UDC written, no ecm fake.udc
+r36-usbdev: keeper: no working devmem (busybox devmem and python3 mmap both failed on 0xff2c0100), PHY not held
+PASS U4 stop: gadget removed (the dir may stay only as plain files in this fake tree), role host, exit 0 r36-usbdev: gadget removed, role host
+PASS U5 flag "ecm": functions/ecm.usb0 linked, no ncm 
+PASS U6 no usb_gadget in configfs: exit 0, says so 
+PASS U7 role fails always, cable event at ~2 s: 1st + legacy + cycle tries, loop logs the irq change and retries once more, loop ends bounded (11.6 s <= 15 s), exit 0, gadget still bound yd415_7h0000gn/T/tmpij9qb6tb/role/a/role), write rc=0
+r36-usbdev: retry after the cable event: dmesg shows a new 'Couldn't set device mode'
+r36-usbdev: retry loop ended: no working role switch in 10 s
+PASS U8 snapshots requested at the steps (start, after role, after bind, irq change, retry, loop end) usbsnap r36-usbdev start, before the role switch | usbsnap after the role switch (roleok=1) | usbsnap after the UDC bind | usbsnap irq change, poll 5 | usbsnap retry failed, poll 5 | usbsnap retry loo
+PASS U9 only the 1st try fails: legacy retry after 1 s works, role result ok, no retry loop (1.1 s)  result: ok
+r36-usbdev: gadget bound to fake.udc
+r36-usbdev: keeper: no working devmem (busybox devmem and python3 mmap both failed on 0xff2c0100), PHY not held
+PASS U10 role works at once: no delay, no retry loop (0.1 s) 
+PASS U11 role never works, no cable: retry loop ends after 4 s (5.6 s), exit 0 
+PASS U12 fails 3 times, works on the retry after the cable event: "retry ok", loop ends early (5.9 s < 10), role device e cable event: wrote device, role now device (/var/folders/mh/stln15650d1f3vx9yd415_7h0000gn/T/tmpij9qb6tb/role/a/role), write rc=0
+r36-usbdev: retry ok: role device without 'Couldn't set device mode'
+PASS U13 keeper: PHY suspended (0x1d1) at the start -> cleared to 0 by a 0xffff0000 write, logged, first-restore snapshot, ends after KEEP_SEC (3 s) : keeper start: bb devmem, phy_sus 0x100, step 0.1 s, for 3 s
+r36-usbdev: keeper: phy_sus was 0x000001D1 (PHY suspended by the kernel), cleared (restore 1)
+r36-usbdev: keeper end after 3 s, 1 restores
+PASS U14 keeper trace lines: "usbgrf GRF 0x100=.. 0x108=.. 0x120=.. bvalid=0 udc=.. keeper_restores=.." about every 1 s (sample step), 3 lines ier=? keeper_restores=1 | usbgrf GRF 0x100=0x00000000 0x108=0x00000000 0x120=0x000808C8 bvalid=0 udc=? usb0_carrier=? keeper_restores=1 | usbgrf GRF 0x100=0x00000000 0x108=0x00000000 0x120=0x000808C8 bvalid=0 udc=? usb0_carrier=? keeper_restores=1 | 
+PASS U15 kernel suspends the PHY again at ~1.5 s (0x1d1): keeper restores it again (2 restores), PHY on at the end , cleared (restore 1)
+r36-usbdev: keeper: phy_sus was 0x000001D1 (PHY suspended by the kernel), cleared (restore 2)
+r36-usbdev: keeper end after 4 s, 2 restores
+PASS U16 PHY already on (0): keeper writes nothing (no devmem write calls), 0 restores udc
+r36-usbdev: keeper start: bb devmem, phy_sus 0x100, step 0.1 s, for 3 s
+r36-usbdev: keeper end after 3 s, 0 restores
+PASS U17 flag "ncm nokeep": keeper off, no devmem call at all, PHY stays suspended bdev: role result: ok
+r36-usbdev: gadget bound to fake.udc
+r36-usbdev: keeper off (flag word nokeep)
+PASS U18 no busybox devmem: python3 mmap fallback clears phy_sus (value read back from the fake /dev/mem file) , step 0.1 s, for 3 s
+r36-usbdev: keeper: phy_sus was 0x000001D1 (PHY suspended by the kernel), cleared (restore 1)
+r36-usbdev: keeper end after 3 s, 1 restores
+PASS U19 neither devmem nor /dev/mem: keeper says so, exit 0, gadget still bound (nothing else changes)  role result: ok
+r36-usbdev: gadget bound to fake.udc
+r36-usbdev: keeper: no working devmem (busybox devmem and python3 mmap both failed on 0x100), PHY not held
+PASS U20 main process waits for the keeper (alive after 2.5 s); `stop` ends keeper and script within 5 s (0.0 s) 

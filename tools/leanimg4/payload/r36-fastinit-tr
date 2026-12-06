@@ -7,6 +7,7 @@
 #            spawn       start `job` in its own session at nice 10 (returns at once)
 #            job         at 25 s, 60 s and 120 s after the kernel started: dump (full dump to the BOOT file, one short summary line to the screen)
 #            usbsnap TXT one USB state snapshot (usb_snap below) labelled TXT, appended to the BOOT file; called by r36-usbdev (usbdev2 image). Does nothing and writes nothing unless BOOT has the marker file.
+#            usbgrf TXT  one line "[uptime] usbgrf TXT" (GRF phy registers every 5 s, written by the usbdev3 keeper in r36-usbdev); same marker rule as usbsnap
 #            close       sync, unmount BOOT
 # R36_TRACE=1 (set by the wrapper after a successful probe) is needed for wstart, line, spawn, job. A BOOT that systemd mounted is used as it is (remounted rw for the write, ro again after).
 ORIGPATH=${PATH-unset}
@@ -157,6 +158,12 @@ usbsnap)
   has_marker || exit 0
   lock
   if ensure; then usb_snap "$2" >> $F 2>&1; release; fi
+  unlock
+  exit 0 ;;
+usbgrf)
+  has_marker || exit 0
+  lock
+  if ensure; then echo "[$(upt)] usbgrf $2" >> $F 2>/dev/null; release; fi
   unlock
   exit 0 ;;
 close)

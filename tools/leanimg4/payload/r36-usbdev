@@ -11,6 +11,13 @@
 #   /boot/fastinit-trace.txt when BOOT has the marker file r36-fastinit-trace. If the role switch to device fails (dmesg: "Couldn't set device mode"), the script retries (host, then device again; writing
 #   `device` twice is a no-op for dwc2 once the B-session override is set, drd.c:143) and then polls the usb2phy interrupt counters every 0.5 s for up to 120 s: a change (cable plugged) -> snapshot, 1.5 s wait, retry.
 # Test overrides (VM): R36_USBDEV_FLAG (flag file path, skips BOOT), R36_BOOTDEV, R36_CFS (configfs mount), R36_UDC_DIR, R36_ROLE_DIR, R36_NO_NET=1 (no ip/systemctl), R36_USBDEV_TR (trace helper), R36_DMESG (dmesg command), R36_PROC_INTERRUPTS, R36_RETRY_MAX (poll steps of 0.5 s, default 240).
+# usbdev3 (keeper): ROOT CAUSE of "no device on the Mac": the usb2phy driver suspends the OTG PHY (GRF 0xff2c0100 phy_sus = 0x1d1, D+ pull-up off) 6 s after the dwc2 starts the gadget when the PHY's own
+#   VBUS comparator (bvalid) is low: dwc2 phy_init at the UDC bind (gadget.c:4565 -> platform.c:121) arms otg_sm_work +6 s (phy-rockchip-inno-usb2.c:539, 2 s x 3); the probe's phy_init/exit cancelled it
+#   (platform.c:483,614; inno.c:643), so the state is still UNDEFINED and the work runs power_off (inno.c:679-683, 626). Nothing powers it on again (no bvalid IRQ).
+#   ROOT FIX (script side, flag only): after the UDC bind a bounded keeper (background child, waited for by the main process) reads GRF phy_sus every R36_KEEP_STEP (0.2 s) and writes 0xffff0000
+#   (upper 16 bits = write mask for bits 15:0, value 0 = what rockchip_usb2phy_power_on writes, inno.c:269-279,575) whenever it is not 0. Writer: busybox devmem on /dev/mem (CONFIG_DEVMEM=y, STRICT_DEVMEM only blocks RAM),
+#   else python3 mmap. Every 5 s for the first 150 s one line (GRF 0x100/0x108/0x120, bvalid, udc state, carrier, restore count) goes to /boot/fastinit-trace.txt (r36-fastinit-tr usbgrf). Stops after R36_KEEP_SEC (3600 s)
+#   and on `r36-usbdev stop`. Second flag word `nokeep` turns it off (flag file "ncm nokeep").
 # Never writes a password, key or hash anywhere; the log (/run/r36-usbdev.log, tmpfs) has only steps.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -23,6 +30,13 @@ TR=${R36_USBDEV_TR:-/usr/local/sbin/r36-fastinit-tr}
 DMESG=${R36_DMESG:-dmesg}
 PINT=${R36_PROC_INTERRUPTS:-/proc/interrupts}
 RETRY_MAX=${R36_RETRY_MAX:-240}
+GRF_SUS=${R36_GRF_SUS:-0xff2c0100}        # GRF usb2phy phy_sus register (px30/rk3328 table, inno.c:1792); +8 = 0x108, +0x20 = 0x120 (status)
+KEEP_SEC=${R36_KEEP_SEC:-3600}
+KEEP_STEP=${R36_KEEP_STEP:-0.2}
+KEEP_SAMPLE=${R36_KEEP_SAMPLE:-5}         # trace a GRF line every 5 s ...
+KEEP_SPAN=${R36_KEEP_SPAN:-150}           # ... during the first 150 s
+DM=${R36_DEVMEM:-busybox devmem}
+KPIDF=${R36_KPIDF:-/run/r36-usbdev-keeper.pid}
 G=$CFS/usb_gadget/r36
 IPADDR=10.55.0.1/24
 DEVMAC=02:72:36:00:00:01
@@ -60,7 +74,8 @@ teardown() {
   for f in "$ROLE_DIR"/*/role; do [ -e "$f" ] && echo host > "$f" 2>/dev/null; done
   log "gadget removed, role host"
 }
-[ "${1:-}" = stop ] && { teardown; exit 0; }
+stop_keeper() { [ -r "$KPIDF" ] && { read -r kp < "$KPIDF"; [ -n "$kp" ] && kill "$kp" 2>/dev/null; rm -f "$KPIDF"; }; return 0; }
+[ "${1:-}" = stop ] && { stop_keeper; teardown; exit 0; }
 
 # role failed: wait for a cable event (change of the usb2phy interrupt counters), then retry; at most RETRY_MAX x 0.5 s (120 s), the boot never waits for this (After=basic.target, no Before=)
 retry_loop() {
@@ -83,6 +98,56 @@ retry_loop() {
   snap "retry loop ended"
 }
 
+# --- keeper (usbdev3): keep the OTG PHY powered (phy_sus = 0) so the D+ pull-up stays on, see the header
+PYDM='import mmap,os,struct,sys
+a=int(sys.argv[1],0);o=a&4095
+m=mmap.mmap(os.open(os.environ.get("R36_MEMDEV","/dev/mem"),os.O_RDWR|os.O_SYNC),4096,offset=a-o)
+if len(sys.argv)>3: struct.pack_into("<I",m,o,int(sys.argv[3],0))
+else: print("0x%08X"%struct.unpack_from("<I",m,o)[0])'
+DMODE=bb
+dm_read() { if [ "$DMODE" = py ]; then python3 -I -c "$PYDM" "$1" 32 2>/dev/null; else $DM "$1" 32 2>/dev/null; fi; }
+dm_write() { if [ "$DMODE" = py ]; then python3 -I -c "$PYDM" "$1" 32 "$2" >/dev/null 2>&1; else $DM "$1" 32 "$2" >/dev/null 2>&1; fi; }
+reg() { printf '0x%x' $(($1 + $2)); }
+keeper_probe() {
+  case $(dm_read $GRF_SUS) in 0x[0-9a-fA-F]*) return 0 ;; esac
+  DMODE=py
+  case $(dm_read $GRF_SUS) in 0x[0-9a-fA-F]*) return 0 ;; esac
+  return 1
+}
+now() { if read -r up _ < /proc/uptime 2>/dev/null; then s=${up%.*}; else s=$(date +%s); fi; }   # whole seconds; date is only for the host tests (no /proc/uptime on the Mac)
+keeper() {
+  now; start=$s; nexts=$start; restores=0; r8=$(reg $GRF_SUS 8); r20=$(reg $GRF_SUS 32)
+  log "keeper start: $DMODE devmem, phy_sus $GRF_SUS, step $KEEP_STEP s, for $KEEP_SEC s"
+  while :; do
+    now
+    [ $((s - start)) -ge "$KEEP_SEC" ] && break
+    v=$(dm_read $GRF_SUS)
+    case $v in
+    0x[0-9a-fA-F]*)
+      if [ $((v & 65535)) -ne 0 ]; then
+        dm_write $GRF_SUS 0xffff0000; restores=$((restores + 1))
+        [ $restores -le 10 ] && log "keeper: phy_sus was $v (PHY suspended by the kernel), cleared (restore $restores)"
+        [ $restores -eq 1 ] && snap "keeper: first restore of phy_sus (was $v)"
+      fi ;;
+    esac
+    if [ "$s" -ge "$nexts" ] && [ $((s - start)) -le "$KEEP_SPAN" ]; then
+      nexts=$((s + KEEP_SAMPLE)); v1=$(dm_read $GRF_SUS); v8=$(dm_read $r8); v20=$(dm_read $r20)
+      bv=?; case $v20 in 0x[0-9a-fA-F]*) bv=$(( (v20 >> 9) & 1 )) ;; esac
+      us=$(cat /sys/class/udc/*/state 2>/dev/null | head -n 1); cr=$(cat /sys/class/net/usb0/carrier 2>/dev/null)
+      [ -r "$TR" ] && sh "$TR" usbgrf "GRF 0x100=$v1 0x108=$v8 0x120=$v20 bvalid=$bv udc=${us:-?} usb0_carrier=${cr:-?} keeper_restores=$restores" >/dev/null 2>&1
+    fi
+    sleep $KEEP_STEP
+  done
+  log "keeper end after $KEEP_SEC s, $restores restores"
+}
+KPID=
+start_keeper() {
+  [ "$opt" = nokeep ] && { log "keeper off (flag word nokeep)"; return 0; }
+  keeper_probe || { log "keeper: no working devmem (busybox devmem and python3 mmap both failed on $GRF_SUS), PHY not held"; return 0; }
+  keeper & KPID=$!; echo "$KPID" > "$KPIDF" 2>/dev/null
+}
+finish() { [ -n "$KPID" ] && wait "$KPID" 2>/dev/null; exit 0; }
+
 # --- the flag
 flag=
 if [ -n "${R36_USBDEV_FLAG:-}" ]; then
@@ -91,12 +156,12 @@ elif [ -e /boot/r36-usbdev ]; then flag=/boot/r36-usbdev
 elif ! grep -q ' /boot ' /proc/mounts 2>/dev/null; then
   t=/run/r36-usbdev-boot; mkdir -p $t 2>/dev/null
   if mount -n -t vfat -o ro "$BOOTDEV" $t 2>/dev/null; then
-    [ -e $t/r36-usbdev ] && { mode=; read -r mode _ < $t/r36-usbdev 2>/dev/null; flag=/run/r36-usbdev.flag; echo "$mode" > $flag; }
+    [ -e $t/r36-usbdev ] && { mode=; opt=; read -r mode opt _ < $t/r36-usbdev 2>/dev/null; flag=/run/r36-usbdev.flag; echo "$mode $opt" > $flag; }
     umount -n $t 2>/dev/null
   fi
 fi
 [ -n "$flag" ] || exit 0          # no flag: nothing changes
-mode=; read -r mode _ < "$flag" 2>/dev/null
+mode=; opt=; read -r mode opt _ < "$flag" 2>/dev/null
 case $mode in ecm) FN=ecm.usb0 ;; *) mode=ncm; FN=ncm.usb0 ;; esac
 true > $LOG 2>/dev/null   # not the builtin `:` (a failed redirect on a special builtin ends a POSIX shell)
 log "flag found, class $mode"
@@ -137,14 +202,15 @@ ln -s "$G/functions/$FN" configs/c.1/ || { log "cannot link function"; exit 0; }
 echo "$udc" > UDC 2>/dev/null || { log "cannot bind UDC $udc (dmesg has the reason)"; exit 0; }
 log "gadget bound to $udc"
 snap "after the UDC bind"
-[ "${R36_NO_NET:-0}" = 1 ] && { [ $roleok = 0 ] || retry_loop; exit 0; }
+start_keeper
+[ "${R36_NO_NET:-0}" = 1 ] && { [ $roleok = 0 ] || retry_loop; finish; }
 
 # --- network: u_ether registers the netdev (usb0) when the function binds
 IF=$(cat "$G/functions/$FN/ifname" 2>/dev/null); IF=${IF:-usb0}
 n=0; while [ ! -e /sys/class/net/$IF ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-[ -e /sys/class/net/$IF ] || { log "no network device $IF after 5 s"; exit 0; }
+[ -e /sys/class/net/$IF ] || { log "no network device $IF after 5 s"; finish; }
 ip addr flush dev $IF 2>/dev/null; ip addr add $IPADDR dev $IF && ip link set $IF up && log "$IF up, $IPADDR"
 systemctl start --no-block r36-usbdev-sshd.service r36-usbdev-dhcp.service
 snap "network up"
 [ $roleok = 0 ] || retry_loop
-exit 0
+finish
