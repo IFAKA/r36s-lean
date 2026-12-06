@@ -11,6 +11,10 @@ sa() { systemd-analyze "$@" 2>&1 || sudo -n systemd-analyze "$@" 2>&1; }
   echo "== systemd-analyze (kernel + userspace)"; sa time
   echo "== blame (slowest 40 units)"; sa blame | head -40
   echo "== critical-chain"; sa critical-chain
+  echo "== units by start time (works without systemd-analyze; s since kernel start)"
+  systemctl list-units --all --plain --no-legend --type=service,mount,target 2>&1 | awk '{print $1}' | while read -r u; do
+    t=$(systemctl show -p ActiveEnterTimestampMonotonic --value "$u" 2> /dev/null); [ -n "$t" ] && [ "$t" != 0 ] && echo "$t $u"; done |
+    sort -n | awk '{printf "%8.2f %s\n", $1/1000000, $2}'
   echo "== dmesg gaps > 0.3 s (jumps between lines = waits)"
   kmsg | awk -F'[][]' '{t=$2+0; if (t-p>0.3) print "+" t-p " s before: " $0; p=t}'
   echo "== dmesg key lines"; kmsg | grep -iE "Linux version|Freeing initrd|mmcblk|EXT4-fs|exFAT|mounted|Run /sbin/init|systemd\[1\]|Mali|panel|rockchip-drm|fb0|Switched to"
