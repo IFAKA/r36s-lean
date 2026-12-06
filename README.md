@@ -5,6 +5,8 @@
 A lean front end and install kit for the R36S handheld (RK3326, 1 GB RAM, 640x480), built on dArkOSen-R36 11112026.
 Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, battery keys) and remove the idle bloat.
 
+**How this was made:** most of the code, tests and docs were written with an AI assistant (Claude Code), directed and tested by the owner on a real console. Every claim here names its source file or log; things not measured say NOT CHECKED. Judge the numbers, not the author.
+
 ## Download and flash (release 1.0)
 
 Image: **[Releases > r36s-lean-os 1.0](https://github.com/IFAKA/r36s-lean/releases/tag/v1.0)** (two parts, 2.7 GB packed, 3.4 GB flashed). Kernel 7.1.2 + dArkOSen-R36 11112026 userland + r36menu + the no-beep device tree + lean services.
