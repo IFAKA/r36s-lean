@@ -79,6 +79,8 @@ boot_info() {
 evidence() {
   local AUDDUMP=${R36_AUDDUMP:-/usr/local/bin/r36-audio-dump.sh} D=${R36_EVDIR:-/roms/r36-debug} R=${R36_ROMS:-/roms} w=0 N F where=card k=0 last cnt t1=30 t2=60 per=75 kmax=12 hold=8
   while [ $w -lt 60 ] && [ -z "${R36_EVQUICK:-}" ] && ! mountpoint -q "$R" 2>/dev/null; do sleep 1; w=$((w + 1)); done
+  # r36-fastinit starts this script before systemd: the systemctl and journal calls below need systemd up (max 30 s, then they report an error as before)
+  while [ $w -lt 30 ] && [ -z "${R36_EVQUICK:-}" ] && [ ! -d /run/systemd/system ]; do sleep 1; w=$((w + 1)); done
   if ! { mkdir -p "$D" && echo t > "$D/.wtest" && rm -f "$D/.wtest"; } 2>/dev/null; then D=$HOME_ARK/r36-evidence; where="ROOTFS FALLBACK (/roms not writable)"; mkdir -p "$D"; fi
   N=$(( $(cat "$D/boot-count" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$D/boot-count"
   F=$D/boot-$N.txt

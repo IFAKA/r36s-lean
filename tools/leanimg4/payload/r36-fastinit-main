@@ -1,0 +1,80 @@
+#!/bin/sh
+# r36-fastinit-main: the work of /sbin/r36-fastinit, run as a child of it (see there: systemd is started afterwards whatever happens here).
+# Why: the menu used to wait for systemd to start about 40 units (menu at 11.3 s) and for an initrd that the kernel does not need (mmc and btrfs are built in).
+# Order: API file systems (what systemd would mount), /tmp, recovery check (the safety step, before the menu), driver modules (background), /roms,
+# headphone stage (background), menu supervisor (background, user ark). Then systemd takes over (done by r36-fastinit, not here).
+# Each step may fail on its own. The menu is only started early when the recovery check ran and /roms is mounted; otherwise emulationstation.service
+# starts it the old way (r36-es-adopt finds no supervisor). State for the units is in /run/r36-fastinit: recovery (check done), hpatt (headphone loop runs), frontend.pid.
+# Test overrides: R36_BOOTDEV (the FAT BOOT partition, default /dev/mmcblk0p1). Everything R36_* on the kernel command line reaches the menu supervisor
+# (the kernel hands unknown name=value words to init as environment), e.g. R36_MENU, R36_DEVWAIT=0.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+D=/run/r36-fastinit
+BOOTDEV=${R36_BOOTDEV:-/dev/mmcblk0p1}
+
+ism() { while read -r _ m _; do [ "$m" = "$1" ] && return 0; done < /proc/mounts; return 1; }
+k() { read -r up _ < /proc/uptime; echo "r36-fastinit: $* (uptime $up s)" 2>/dev/null > /dev/kmsg; }
+mnt() { ism "$3" || mount -n -t "$1" -o "$4" "$2" "$3" 2>/dev/null; }   # type source dir options (the options systemd uses for the same mount)
+
+[ -r /proc/mounts ] || mount -n -t proc -o nosuid,nodev,noexec proc /proc 2>/dev/null
+mnt sysfs sysfs /sys nosuid,nodev,noexec
+mnt devtmpfs devtmpfs /dev mode=0755,nosuid,strictatime
+k "start"
+[ -d /dev/shm ] || mkdir /dev/shm 2>/dev/null
+mnt tmpfs tmpfs /dev/shm mode=1777,nosuid,nodev,strictatime
+[ -d /dev/pts ] || mkdir /dev/pts 2>/dev/null
+mnt devpts devpts /dev/pts mode=0620,gid=5,nosuid,noexec
+mnt tmpfs tmpfs /run mode=0755,nosuid,nodev,strictatime,size=20%,nr_inodes=800k
+mkdir -p $D 2>/dev/null
+[ -r /etc/hostname ] && { read -r h < /etc/hostname; echo "$h" 2>/dev/null > /proc/sys/kernel/hostname; }   # sudo looks the name up
+[ -L /tmp ] || mnt tmpfs tmpfs /tmp mode=1777,strictatime,nosuid,nodev,size=50%,nr_inodes=1m   # same as tmp.mount
+k "api file systems and /tmp done"
+
+# Recovery check = recovery-check.service (/usr/local/bin/recovery-runner.sh runs /boot/recovery.sh when it is executable, working directory /boot).
+# BOOT is mounted read-only for the look and unmounted again: systemd then fscks and mounts it as before (boot.mount). Only a recovery.sh gets it read-write.
+if mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null; then
+  if [ -x /boot/recovery.sh ]; then
+    k "recovery.sh found, running it"
+    mount -n -o remount,rw /boot 2>/dev/null
+    ( cd /boot && exec timeout 90 /usr/local/bin/recovery-runner.sh )
+  fi
+  umount -n /boot 2>/dev/null
+  : > $D/recovery
+  k "recovery check done"
+else
+  k "recovery check NOT done: cannot mount $BOOTDEV (recovery-check.service will do it)"
+fi
+
+# Driver modules the menu needs (GPU, pad): the list of systemd-modules-load, started now in parallel (systemd-modules-load finds them loaded).
+mods=
+if [ -r /etc/modules-load.d/k7.conf ]; then
+  while read -r m _; do case $m in ''|'#'*|';'*) ;; *) mods="$mods $m" ;; esac; done < /etc/modules-load.d/k7.conf
+fi
+[ -n "$mods" ] && { modprobe -ab $mods >/dev/null 2>&1 & }
+
+# /roms and the Tools bind mount: the lines of /etc/fstab (roms.mount, opt-system-Tools.mount). systemd finds them mounted.
+roms=0
+if mount -n /roms 2>/dev/null; then roms=1; k "/roms mounted"; else k "/roms NOT mounted (roms.mount will try)"; fi
+[ -d /roms/tools ] && mount -n /opt/system/Tools 2>/dev/null
+
+# headphone anti-pop stage = r36-hpatt.service (a loop that rewrites one codec register every 2 s); the unit skips itself when this runs
+if [ -x /usr/local/bin/r36-hpatt.sh ]; then
+  ( exec nice -n 10 /usr/local/bin/r36-hpatt.sh ) </dev/null >/dev/null 2>&1 &
+  : > $D/hpatt
+fi
+
+# menu supervisor = emulationstation.service (User=ark, WorkingDirectory=/home/ark, SDL_VIDEO_EGL_DRIVER, LimitNICE=-20, own session). Not started when a step above failed.
+if [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
+  (
+    cd /home/ark 2>/dev/null
+    export HOME=/home/ark USER=ark LOGNAME=ark SHELL=/bin/bash SDL_VIDEO_EGL_DRIVER=libEGL.so
+    exec </dev/null >/tmp/r36-frontend.stdout 2>&1
+    exec setsid prlimit --nice=40 setpriv --reuid=ark --regid=ark --init-groups /usr/local/bin/r36-frontend.sh
+  ) &
+  echo $! > $D/frontend.pid
+  k "menu supervisor started, pid $!"
+else
+  k "menu supervisor NOT started early (emulationstation.service starts it)"
+fi
+k "done, systemd next"
+exit 0

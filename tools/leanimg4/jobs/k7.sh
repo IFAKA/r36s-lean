@@ -176,8 +176,9 @@ Before=shutdown.target
 Wants=recovery-check.service r36-hpatt.service roms.mount opt-system-Tools.mount
 After=systemd-udev-trigger.service systemd-modules-load.service systemd-sysctl.service systemd-tmpfiles-setup.service tmp.mount roms.mount opt-system-Tools.mount recovery-check.service r36-hpatt.service firstboot.service
 EOT
-printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target\nBefore=emulationstation.service\n' > /m/etc/systemd/system/recovery-check.service.d/early.conf
-printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target\nBefore=emulationstation.service\n' > /m/etc/systemd/system/r36-hpatt.service.d/early.conf
+# r36-fastinit (see below) runs the recovery check and starts the headphone loop before systemd; these two units then skip themselves (their state files are in /run/r36-fastinit).
+printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target\nBefore=emulationstation.service\nConditionPathExists=!/run/r36-fastinit/recovery\n' > /m/etc/systemd/system/recovery-check.service.d/early.conf
+printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target\nBefore=emulationstation.service\nConditionPathExists=!/run/r36-fastinit/hpatt\n' > /m/etc/systemd/system/r36-hpatt.service.d/early.conf
 for f in gpu-freq gamma-persist; do chmod 644 /m/etc/systemd/system/$f.service.d/wait.conf; chown 0:0 /m/etc/systemd/system/$f.service.d/wait.conf; done
 for f in emulationstation recovery-check r36-hpatt; do chmod 644 /m/etc/systemd/system/$f.service.d/early.conf; chown 0:0 /m/etc/systemd/system/$f.service.d/early.conf; done
 chmod 755 /m/etc/systemd/system/*.service.d; chown 0:0 /m/etc/systemd/system/*.service.d
@@ -185,7 +186,22 @@ chmod 755 /m/etc/systemd/system/*.service.d; chown 0:0 /m/etc/systemd/system/*.s
 # /etc copy of tmp.mount without After=swap.target (a tmpfs does not need swap). Everything else is the same.
 sed '/^After=swap\.target$/d' /m/usr/lib/systemd/system/tmp.mount > /m/etc/systemd/system/tmp.mount; chmod 644 /m/etc/systemd/system/tmp.mount; chown 0:0 /m/etc/systemd/system/tmp.mount
 echo "TMPMOUNT: $(grep -c swap /m/etc/systemd/system/tmp.mount) $(grep -c '^Where=/tmp' /m/etc/systemd/system/tmp.mount)"
-echo "BOOTTIME: $(cat/m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf | wc -l) lines"
+echo "BOOTTIME: $(cat /m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf | wc -l) lines"
+# --- no initrd, no wait for systemd (boot.ini / extlinux.conf: no initrd, init=/sbin/r36-fastinit).
+# ROOT CAUSE of the late menu: it started only after systemd had started about 40 units (menu at 11.3 s, kernel start to /init 1.6 s, initrd until 4.4 s) and the kernel does not need the initrd (mmc and btrfs are built in, root=/dev/mmcblk0p2).
+# r36-fastinit (kernel init, then exec systemd, so systemd is still PID 1) mounts what the menu needs, runs the recovery check, starts the menu supervisor as user ark, and execs systemd.
+# emulationstation.service no longer starts the supervisor itself: r36-es-adopt waits for the one fastinit started (after moving it into the unit's cgroup), and starts it the old way when there is none.
+wget -q -O /tmp/fi1 $H/x/r36-fastinit && cat /tmp/fi1 > /m/usr/sbin/r36-fastinit && chmod 755 /m/usr/sbin/r36-fastinit && chown 0:0 /m/usr/sbin/r36-fastinit && echo FASTINIT-OK
+mkdir -p /m/usr/local/sbin; chmod 755 /m/usr/local/sbin; chown 0:0 /m/usr/local/sbin
+wget -q -O /tmp/fi2 $H/x/r36-fastinit-main && cat /tmp/fi2 > /m/usr/local/sbin/r36-fastinit-main && chmod 755 /m/usr/local/sbin/r36-fastinit-main && chown 0:0 /m/usr/local/sbin/r36-fastinit-main && echo FASTINIT-MAIN-OK
+wget -q -O /tmp/fi3 $H/x/r36-es-adopt && cat /tmp/fi3 > /m/usr/local/bin/r36-es-adopt && chmod 755 /m/usr/local/bin/r36-es-adopt && chown 0:0 /m/usr/local/bin/r36-es-adopt && echo ES-ADOPT-OK
+cat > /m/etc/systemd/system/emulationstation.service.d/adopt.conf <<'EOT'
+[Service]
+ExecStartPre=-+/usr/local/bin/r36-es-adopt move
+ExecStart=
+ExecStart=/usr/local/bin/r36-es-adopt run
+EOT
+chmod 644 /m/etc/systemd/system/emulationstation.service.d/adopt.conf; chown 0:0 /m/etc/systemd/system/emulationstation.service.d/adopt.conf
 # BOOTTIME-END
 wget -q -O /tmp/rec.sh $H/x/r36-recovery.sh && cat /tmp/rec.sh > /m/usr/local/bin/r36-recovery.sh && echo RECOVERY-OK
 rm -f /m/etc/systemd/system/fix-power-led.service /m/etc/systemd/system/multi-user.target.wants/fix-power-led.service /m/usr/local/bin/fix_power_led

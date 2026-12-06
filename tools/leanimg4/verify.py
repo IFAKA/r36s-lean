@@ -12,7 +12,8 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
-INI = os.path.basename(img).startswith('leanimg4-initrd')   # no-udev initrd on BOOT, old one kept as initrd.stock
+FAST = os.path.basename(img).startswith('leanimg4-fast')   # no initrd on the kernel path, init=/sbin/r36-fastinit (BT09 and later); the no-udev initrd file and initrd.stock stay on BOOT
+INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast'))   # no-udev initrd on BOOT, old one kept as initrd.stock
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
 man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
 fs, t = B.open_default(img, P2)
@@ -158,7 +159,7 @@ if V3:
         same.append(x in nodes and x in bn and rd(x) == bn[x][2].read_bytes(bn[x][0]))
     chk('U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2', all(same), str([i for i, k in enumerate(same) if not k]))
     ad, rm_ = sorted(set(nodes) - set(bn)), sorted(set(bn) - set(nodes))
-    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/systemd/system/((gpu-freq|gamma-persist)\.service\.d(/wait\.conf)?|(emulationstation|recovery-check|r36-hpatt)\.service\.d(/early\.conf)?|tmp\.mount)|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/usr/local/bin/r36-hpatt\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?r36-hpatt\.service|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
+    K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/systemd/system/((gpu-freq|gamma-persist)\.service\.d(/wait\.conf)?|(emulationstation|recovery-check|r36-hpatt)\.service\.d(/early\.conf)?|tmp\.mount)|/etc/systemd/system/emulationstation\.service\.d/adopt\.conf|/usr/sbin/r36-fastinit|/usr/local/sbin(/r36-fastinit-main)?|/usr/local/bin/r36-es-adopt|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/usr/local/bin/r36-hpatt\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?r36-hpatt\.service|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
     odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p)) and not (BIS and p in BISP)]
     chk('R01c (leanimg3) node set differs from leanimg2 only by explained paths: %d added, %d removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0)' % (len(ad), len(rm_)), not odd, str(odd[:5]))
     bv = rd('/usr/local/bin/boot_volume.sh')
@@ -229,7 +230,7 @@ if V4:
     stockdtb = sha(open(next(x for x in ('/Users/faka/code/r36s/backup/BOOT_files/rk3326-r35s-linux.dtb', '/Users/faka/code/mine/hardware/r36s/r36s/bo2-port/backup/BOOT_files/rk3326-r35s-linux.dtb') if os.path.exists(x)), 'rb').read())
     hw_ok = all((mt('mtype', '::' + n) is not None and sha(mt('mtype', '::' + n)) == stockdtb) for n in HW)
     ext = (mt('mtype', '::extlinux/extlinux.conf') or b'').decode()
-    ext_ok = 'FDT /rk3326-y3506.dtb' in ext and 'INITRD /initrd' in ext and 'LINUX /Image' in ext and 'root=/dev/mmcblk0p2' in ext
+    ext_ok = 'FDT /rk3326-y3506.dtb' in ext and ('INITRD' not in ext if FAST else 'INITRD /initrd' in ext) and 'LINUX /Image' in ext and 'root=/dev/mmcblk0p2' in ext
     chk('K05 ROCKNIX loader at sector 64 equals the staged loader, names logo.bmp, boot.ini, boot.scr and the 8 hardware dtbs; those 8 files equal the stock dtb; extlinux.conf boots Image/initrd/y3506 dtb from mmcblk0p2', ldr_ok and ldr_names and hw_ok and ext_ok, str((ldr_ok, ldr_names, hw_ok, ext_ok)))
     # BT: boot-time cuts (settle cut, early menu, quiet kernel)
     def lines_of(p): return rd(p).decode().split('\n') if p in nodes else []
@@ -288,8 +289,37 @@ if V4:
             okn and oko and same and 'scripts/init-top/udev' not in new and b'init-top/udev' not in new['scripts/init-top/ORDER'][1] and b'udevadm' not in bu and b'mount -n -o move /dev "${rootmnt:?}/dev"' in bu and ordok and 'init' in new, str((okn, oko, same, ordok)))
         stock_k = open(CARD + '/initrd.7', 'rb').read()
         ini8 = (mt('mtype', '::boot.ini') or b'').decode(); ext8 = (mt('mtype', '::extlinux/extlinux.conf') or b'').decode()
-        chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256); boot.ini and extlinux.conf load exactly `initrd` (no initrd.stock named); new initrd not larger than the old one',
-            mt('mtype', '::initrd.stock') == stock_k and 'initrd.stock' not in ini8 + ext8 and ini8.count('initrd') == 1 and ext8.count('INITRD /initrd') == 1 and len(mt('mtype', '::initrd')) <= len(stock_k), str((len(mt('mtype', '::initrd')), len(stock_k))))
+        if not FAST:
+            chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256); boot.ini and extlinux.conf load exactly `initrd` (no initrd.stock named); new initrd not larger than the old one',
+                mt('mtype', '::initrd.stock') == stock_k and 'initrd.stock' not in ini8 + ext8 and ini8.count('initrd') == 1 and ext8.count('INITRD /initrd') == 1 and len(mt('mtype', '::initrd')) <= len(stock_k), str((len(mt('mtype', '::initrd')), len(stock_k))))
+        else:
+            chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256) and the no-udev `initrd` is not larger (both stay on BOOT as rollback files); neither boot.ini nor extlinux.conf names an initrd file',
+                mt('mtype', '::initrd.stock') == stock_k and len(mt('mtype', '::initrd')) <= len(stock_k) and not [l for l in (ini8 + ext8).split('\n') if 'initrd' in l.lower() and not l.lstrip().startswith(('#', ';'))], str((len(mt('mtype', '::initrd')), len(stock_k))))
+    if FAST:
+        # BT09 no initrd on the kernel path, init= names the wrapper
+        iniF = [l for l in ini8.split('\n') if l.strip() and not l.lstrip().startswith('#')]
+        extF = [l for l in ext8.split('\n') if l.strip() and not l.lstrip().startswith('#')]
+        booti = [l for l in iniF if l.startswith('booti')]
+        chk('BT09 no initrd on the kernel path: boot.ini has no load line for an initrd and `booti ADDR - DTBADDR`, extlinux.conf has no INITRD line; both command lines carry init=/sbin/r36-fastinit exactly once (and still root=/dev/mmcblk0p2, loglevel=3)',
+            len(booti) == 1 and booti[0].split()[2] == '-' and len([l for l in iniF if l.startswith(('load', 'fatload', 'ext4load'))]) == 2 and not [l for l in extF if l.upper().startswith('INITRD')]
+            and ini8.count('init=/sbin/r36-fastinit') == 1 and ext8.count('init=/sbin/r36-fastinit') == 1 and 'root=/dev/mmcblk0p2' in ini8 + ext8 and 'loglevel=3' in ini8 and 'loglevel=3' in ext8, str(booti))
+        # BT10 the programs exist, executable, equal the payload; /sbin/r36-fastinit resolves; systemd is where the wrapper execs it
+        ok10 = True; why = []
+        for n, path in (('r36-fastinit', '/usr/sbin/r36-fastinit'), ('r36-fastinit-main', '/usr/local/sbin/r36-fastinit-main'), ('r36-es-adopt', '/usr/local/bin/r36-es-adopt')):
+            g = path in nodes and nodes[path][1].mode & 0o170000 == 0o100000 and nodes[path][1].mode & 0o755 == 0o755 and rd(path) == pay2(n)
+            if not g: ok10 = False; why.append(n)
+        sbin = link('/sbin')
+        wr = rd('/usr/sbin/r36-fastinit').decode()
+        ok10 = ok10 and sbin in ('usr/sbin', '/usr/sbin') and '/usr/lib/systemd/systemd' in nodes and wr.count('exec /usr/lib/systemd/systemd') == 1 and wr.index('r36-fastinit-main') < wr.index('exec /usr/lib/systemd/systemd')
+        chk('BT10 /usr/sbin/r36-fastinit (reached as /sbin/r36-fastinit), /usr/local/sbin/r36-fastinit-main and /usr/local/bin/r36-es-adopt exist, are executable (755, regular files) and equal tools/leanimg4/payload; /sbin -> usr/sbin; the wrapper runs the main script under a time limit and then execs /usr/lib/systemd/systemd (which exists)', ok10, str((why, sbin)))
+        # BT11 units tolerate the early start; the menu unit adopts the supervisor
+        rc11 = rd('/etc/systemd/system/recovery-check.service.d/early.conf').decode(); hp11 = rd('/etc/systemd/system/r36-hpatt.service.d/early.conf').decode()
+        ad = rd('/etc/systemd/system/emulationstation.service.d/adopt.conf').decode().split('\n')
+        chk('BT11 recovery-check and r36-hpatt skip themselves when r36-fastinit already did the work (ConditionPathExists=!/run/r36-fastinit/recovery, /hpatt); emulationstation.service.d/adopt.conf: ExecStartPre=-+ r36-es-adopt move, ExecStart reset and = r36-es-adopt run',
+            'ConditionPathExists=!/run/r36-fastinit/recovery' in rc11 and 'ConditionPathExists=!/run/r36-fastinit/hpatt' in hp11 and ad[:5] == ['[Service]', 'ExecStartPre=-+/usr/local/bin/r36-es-adopt move', 'ExecStart=', 'ExecStart=/usr/local/bin/r36-es-adopt run', ''], str(ad))
+        fe11 = rd('/usr/local/bin/r36-frontend.sh')
+        chk('BT12 /usr/local/bin/r36-frontend.sh equals the payload (waits for systemd before its systemctl calls in evidence()), and r36-fastinit-main starts exactly that file as user ark',
+            fe11 == pay2('r36-frontend.sh') and b'/run/systemd/system' in fe11 and b'setpriv --reuid=ark' in rd('/usr/local/sbin/r36-fastinit-main') and b'/usr/local/bin/r36-frontend.sh' in rd('/usr/local/sbin/r36-fastinit-main'))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))
