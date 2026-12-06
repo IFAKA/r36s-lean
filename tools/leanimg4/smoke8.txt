@@ -1,0 +1,104 @@
+SWITCH-ROOT /r
+SMOKE PASS S01 rootfs mounts rw (btrfs rw,noatime,compress=zlib:1,ssd_spread,discard=async,nospace_cache,subvolid)
+SMOKE FAIL S02 systemd reaches multi-user.target, no failed units (state=degraded multi-user=active failed=[batteryplus.service boot_volume.service cpu-governor.service gamma-persist.service welcome-message.service zram_autostart.service ])
+SMOKE PASS S03a menu binary is ELF aarch64 and executable (ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), dynamically  sha1=1cc6724e6419)
+SMOKE PASS S03b r36-frontend.sh and r36-recovery.sh pass bash -n (bash GNU bash, version 5.2.37(1)-release (aar)
+SMOKE PASS S03c r36menu-v1 links to the menu; no ES resources dir (emulationstation emulationstation.sh )
+SMOKE PASS S03d supervisor: 3 crashes -> recovery, es-restart/TERM restart without recovery, exit 0 -> recovery, es-shutdown -> power off (RUN 1 RUN 2 RUN 3 RECOVERY RUN 4 RUN 5 RUN 6 RECOVERY RUN 7 POWEROFF )
+SMOKE PASS S03e supervisor adopts a plain r36menu-v1 file as the menu and restores the link (menuB=b09aec0b link=/tmp/fe/menuB)
+SMOKE PASS S03g recovery menu: frame buffer console bound (1) when it opens, dummy console left alone (fb=1 dummy=0 tty= 033   c)
+SMOKE PASS S03h status lights: LED A on at start, off once the menu logged video=; LED B off there too at 87 percent (read inside the running menu); batt_low is false at 87, 21 and while Charging, true at 20, 15, 5 percent (LED B left to the battery script); LED A on again before the power-off command (fake /sys/class/leds, fake power supply) (A_menu=0 B_menu=0 at_poweroff=1 low: 87=OK 21=OK 20=LOW 15=LOW 15chg=OK 5=LOW)
+SMOKE PASS S03i r36-led-on.service writes 1 (fake path), wanted by poweroff/reboot/halt (systemctl: 3 of 3); battery light LED B: 87 percent off, 18 percent solid on, 15 percent blinks (on, then off at the next pass), 5 percent blinks, 15 percent while Charging off, unreadable gauge off and no crash, fix-power-led unit gone (led=1 wants=3 b87=0 b18=1 b15=1 b5a=1 b5b=0 charging=0 nogauge=0 rc=0)
+SMOKE PASS S03j evidence file: boot counter 3 -> 4, boot-4.txt has build id, mount state, write test, samples at 30 s, 60 s, 8 s after a menu start (resume=gbc) (samples=5 size=18478 head=== boot 4  evidence file written to: card|== build id|image: leanimg4|)
+SMOKE PASS S03k USB Network Mode gadget functions (configfs fake dir): not loaded, up binds UDC with the two MACs and the ecm link, loaded, down removes it; stock script passes bash -n (0 1 0 fake.udc 42:61:72:6b:6f:53 42:61:72:6b:6f:54 link|0 gone|)
+SMOKE PASS S03l 351mp.service starts checkbrightonboot (ExecStart with -), no fix_power_led; dmc-governor.service gone; systemd-analyze verify clean for 351mp and gpu-freq (verify=[])
+SMOKE PASS S03f recovery menu: reset moves es_settings.cfg to .bak, reboot and power off call sudo, start-menu leaves and clears the marker (rc=0 MENU 4 MENU 5 SUDO reboot MENU 6 SUDO shutdown now MENU 1 )
+SMOKE INFO == systemd-analyze critical-chain emulationstation.service
+SMOKE INFO The time when unit became active or started is printed after the "@" character.
+SMOKE INFO The time the unit took to start is printed after the "+" character.
+SMOKE INFO 
+SMOKE INFO emulationstation.service +12ms
+SMOKE INFO └─systemd-tmpfiles-setup.service @1.193s +18ms
+SMOKE INFO   └─local-fs.target @1.171s
+SMOKE INFO     └─boot.mount @1.155s +14ms
+SMOKE INFO       └─systemd-fsck@dev-disk-by\x2dlabel-BOOT.service @286ms +16ms
+SMOKE INFO         └─dev-disk-by\x2dlabel-BOOT.device @283ms
+SMOKE INFO == systemctl show -p After,Requires,Wants gpu-freq cpu-governor gamma-persist
+SMOKE INFO Requires=sysinit.target system.slice
+SMOKE INFO Wants=
+SMOKE INFO After=basic.target sysinit.target system.slice systemd-journald.socket
+SMOKE INFO 
+SMOKE INFO Requires=sysinit.target system.slice
+SMOKE INFO Wants=
+SMOKE INFO After=basic.target sysinit.target systemd-journald.socket system.slice
+SMOKE INFO 
+SMOKE INFO Requires=sysinit.target system.slice
+SMOKE INFO Wants=
+SMOKE INFO After=system.slice systemd-journald.socket basic.target sysinit.target
+SMOKE INFO NRestarts=0
+SMOKE INFO == systemctl show -p DefaultDependencies,After,Requires,Wants,Before emulationstation recovery-check r36-hpatt
+SMOKE INFO Requires=-.mount system.slice
+SMOKE INFO Wants=recovery-check.service boot_volume.service roms.mount opt-system-Tools.mount r36-hpatt.service
+SMOKE INFO Before=ogage.service shutdown.target boot_volume.service
+SMOKE INFO After=tmp.mount opt-system-Tools.mount system.slice roms.mount systemd-tmpfiles-setup.service systemd-journald.socket firstboot.service r36-hpatt.service systemd-sysctl.service recovery-check.service systemd-udev-trigger.service systemd-modules-load.service -.mount
+SMOKE INFO DefaultDependencies=no
+SMOKE INFO 
+SMOKE INFO Requires=system.slice -.mount boot.mount
+SMOKE INFO Wants=
+SMOKE INFO Before=emulationstation.service shutdown.target
+SMOKE INFO After=system.slice -.mount boot.mount systemd-journald.socket
+SMOKE INFO DefaultDependencies=no
+SMOKE INFO 
+SMOKE INFO Requires=system.slice
+SMOKE INFO Wants=
+SMOKE INFO Before=emulationstation.service shutdown.target
+SMOKE INFO After=system.slice systemd-journald.socket
+SMOKE INFO DefaultDependencies=no
+SMOKE INFO == systemd-analyze blame (first 12)
+SMOKE INFO 5.205s gamma-persist.service
+SMOKE INFO 5.204s gpu-freq.service
+SMOKE INFO 5.044s zram_autostart.service
+SMOKE INFO 3.014s ogage.service
+SMOKE INFO 2.022s boot_volume.service
+SMOKE INFO 1.576s welcome-message.service
+SMOKE INFO 1.251s batteryplus.service
+SMOKE INFO 1.077s ldconfig.service
+SMOKE INFO  219ms dev-vda.device
+SMOKE INFO  104ms r36-growfs.service
+SMOKE INFO   97ms systemd-logind.service
+SMOKE INFO   62ms systemd-remount-fs.service
+SMOKE PASS S08a gpu-freq, cpu-governor, gamma-persist no longer name systemd-udev-settle in After/Requires/Wants (settle-mentions=0 units-active=inactive failed failed )
+SMOKE INFO closure: firstboot.service (ActiveState=inactive) lists basic.target or settle in After=
+SMOKE PASS S08b menu unit does not wait for systemd-udev-settle, basic.target or roms2.mount (direct and through the After= chain of 48 units) (settle=0 roms2-closure=0 roms2-direct=0 basic.target=0)
+SMOKE PASS S08c recovery-check.service and r36-hpatt.service are Before the menu, wanted and ordered After by it, and the menu has DefaultDependencies=no (rc-before=0 hp-before=0 wants=00 after=00 nodefdeps=0)
+SMOKE PASS S08d in the real boot recovery-check and r36-hpatt started before the menu (monotonic us) (recovery-check=7215414 hpatt=6178065 menu(latest start, NRestarts=0)=96238974)
+SMOKE PASS S04 journald is volatile (RAM only, no files on disk) (files-on-disk=0 run-dir=yes conf=[Storage=volatile RuntimeMaxUse=2M ] /var/log/journal)
+SMOKE PASS S05 smbd nmbd ssh NetworkManager filebrowser not running after boot (running=[])
+SMOKE PASS S06 r36-growfs ran once and the file system fills the disk (dev=4913627136 fs=4913627136 done-flag=yes unit=success)
+SMOKE PASS S07 Services.sh and R36 Tools system exist (-rwxr-xr-x 1 root root 2514 Dec  2 19:40 Services.sh lrwxrwxrwx 1 root root   33 Dec  2 19:40 System Info.sh -> /opt/system/System/System Info.sh )
+SMOKE-FAILED-UNITS: batteryplus.service boot_volume.service cpu-governor.service gamma-persist.service welcome-message.service zram_autostart.service 
+SMOKE-END
+failed units detail:: batteryplus.service boot_volume.service cpu-governor.service gamma-persist.service welcome-message.service zram_autostart.service 
+== batteryplus.service: batteryplus.service: Start request repeated too quickly.|batteryplus.service: Failed with result 'exit-code'.|Failed to start batteryplus.service - Batteryplus daemon.|
+== boot_volume.service: boot_volume.service: Failed with result 'exit-code'.|Failed to start boot_volume.service - Set boot volume.|
+== cpu-governor.service: cpu-governor.service: Failed with result 'exit-code'.|Failed to start cpu-governor.service - Set CPU governor at boot.|
+== gamma-persist.service: gamma-persist.service: Failed with result 'exit-code'.|Failed to start gamma-persist.service - Apply persisted gamma setting.|
+== welcome-message.service: welcome-message.service: Failed with result 'exit-code'.|Failed to start welcome-message.service - Show custom boot welcome message.|
+== zram_autostart.service: zram_autostart.service: Failed with result 'exit-code'.|Failed to start zram_autostart.service - ZRam Manager Service.|
+UNIT                    LOAD   ACTIVE SUB    DESCRIPTION
+batteryplus.service     loaded failed failed Batteryplus daemon
+boot_volume.service     loaded failed failed Set boot volume
+cpu-governor.service    loaded failed failed Set CPU governor at boot
+gamma-persist.service   loaded failed failed Apply persisted gamma setting
+welcome-message.service loaded failed failed Show custom boot welcome message
+zram_autostart.service  loaded failed failed ZRam Manager Service
+
+Legend: LOAD   → Reflects whether the unit definition was properly loaded.
+        ACTIVE → The high-level unit activation state, i.e. generalization of SUB.
+        SUB    → The low-level unit activation state, values depend on unit type.
+
+6 loaded units listed.
+
+qemu rc 0; boot kernel is the Alpine virt kernel, not the console 4.4 kernel; hardware units (LEDs, audio, battery) cannot work in a VM
+NOTE S02: all 10 failed units need console hardware that the VM does not have (cpufreq/devfreq sysfs, power LED GPIO, battery gauge, ALSA volume, zram module, kmsdrm display for emulationstation and welcome-message). Nothing failed from a missing file or a bad lean edit that the log shows; this line cannot be PASS in a VM. NOT CHECKED: same units on the real console (needs the device).
+smoke: 21 PASS, 1 FAIL

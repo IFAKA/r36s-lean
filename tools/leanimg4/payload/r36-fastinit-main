@@ -1,20 +1,99 @@
 #!/bin/sh
 # r36-fastinit-main: the work of /sbin/r36-fastinit, run as a child of it (see there: systemd is started afterwards whatever happens here).
 # Why: the menu used to wait for systemd to start about 40 units (menu at 11.3 s) and for an initrd that the kernel does not need (mmc and btrfs are built in).
-# Order: API file systems (what systemd would mount), /tmp, recovery check (the safety step, before the menu), driver modules (background), /roms,
-# headphone stage (background), menu supervisor (background, user ark). Then systemd takes over (done by r36-fastinit, not here).
-# Each step may fail on its own. The menu is only started early when the recovery check ran and /roms is mounted; otherwise emulationstation.service
-# starts it the old way (r36-es-adopt finds no supervisor). State for the units is in /run/r36-fastinit: recovery (check done), hpatt (headphone loop runs), frontend.pid.
-# Test overrides: R36_BOOTDEV (the FAT BOOT partition, default /dev/mmcblk0p1). Everything R36_* on the kernel command line reaches the menu supervisor
-# (the kernel hands unknown name=value words to init as environment), e.g. R36_MENU, R36_DEVWAIT=0.
+# Order: API file systems (what systemd would mount), /tmp, recovery check (the safety step, before the menu), early udevd (device permissions), driver modules (background),
+# /roms, headphone stage (background), wait until the menu's devices are usable by user ark, menu supervisor (background, user ark), stop the early udevd.
+# Then systemd takes over (done by r36-fastinit, not here).
+# Each step may fail on its own. The menu is only started early when the recovery check ran, /roms is mounted and the devices are usable; otherwise emulationstation.service
+# starts it the old way (r36-es-adopt finds no supervisor). State for the units is in /run/r36-fastinit: recovery (check done), hpatt (headphone loop runs), frontend.pid, udevd.pid.
+# Why an early udevd: the device nodes the menu opens (/dev/dri/card0, /dev/input/event*, /dev/mali0, dma_heap) are root-only as the kernel makes them; their group and mode come ONLY from
+# udev rules (50-udev-default.rules: input, video, render; 60-mali-k7.rules: mode 0666). The menu runs as user ark, so without udev it cannot open them (console: black screen, light stays on).
+# Before the early udevd stops, systemd's own systemd-udevd.service and systemd-udev-trigger.service (full coldplug) start as always.
+# Stages (R36_FI_STAGE, set by r36-fastinit): all (default), recovery (run /boot/recovery.sh, outside the 30 s limit), stopudev (stop an early udevd left behind), debug (dump for a failed menu start).
+# Test overrides: R36_BOOTDEV (the FAT BOOT partition, default /dev/mmcblk0p1), R36_PERMWAIT=0 (do not wait for device permissions), R36_PADMATCH (regex of the joypad name in
+# /proc/bus/input/devices, default 'go-super gamepad|joypad'), R36_NEEDMALI=0 (no /dev/mali0 needed), R36_DEBUG_WAIT (seconds before the debug dump check, default 20), R36_DEBUG_DIR.
+# Everything R36_* on the kernel command line reaches the menu supervisor (the kernel hands unknown name=value words to init as environment), e.g. R36_MENU, R36_DEVWAIT=0.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 D=/run/r36-fastinit
 BOOTDEV=${R36_BOOTDEV:-/dev/mmcblk0p1}
+UDEVD=/usr/lib/systemd/systemd-udevd
+STAGE=${R36_FI_STAGE:-all}
 
 ism() { while read -r _ m _; do [ "$m" = "$1" ] && return 0; done < /proc/mounts; return 1; }
 k() { read -r up _ < /proc/uptime; echo "r36-fastinit: $* (uptime $up s)" 2>/dev/null > /dev/kmsg; }
 mnt() { ism "$3" || mount -n -t "$1" -o "$4" "$2" "$3" 2>/dev/null; }   # type source dir options (the options systemd uses for the same mount)
+
+# stop the early udevd: ask it to exit, wait up to 3 s, then kill what is left (its workers are named systemd-udevd or (udev-worker)).
+stop_udev() {
+  [ -e $D/udevd.pid ] || return 0
+  timeout 3 udevadm control --exit >/dev/null 2>&1
+  n=0
+  while [ $n -lt 60 ]; do
+    left=
+    for f in /proc/[0-9]*/comm; do
+      read -r c 2>/dev/null < "$f" || continue
+      case $c in systemd-udevd|'(udev-worker)') q=${f#/proc/}; left="$left ${q%/comm}" ;; esac
+    done
+    [ -z "$left" ] && break
+    sleep 0.05; n=$((n + 1))
+  done
+  if [ -n "$left" ]; then kill -9 $left 2>/dev/null; k "early udevd did not exit in 3 s, killed:$left"; else k "early udevd stopped after $((n * 50)) ms"; fi
+  rm -f $D/udevd.pid /run/udev/control 2>/dev/null
+}
+
+# the menu's devices are usable by user ark: /dev/dri/card0 writable, a joypad event node readable, /dev/mali0 writable. Bounded: 3 s. Prints "ok after N ms" or what is missing (rc 1).
+wait_perm() {
+  R36_PADMATCH=${R36_PADMATCH:-go-super gamepad|joypad} R36_NEEDMALI=${R36_NEEDMALI:-1} setpriv --reuid=ark --regid=ark --init-groups /bin/sh -c '
+    n=0
+    while :; do
+      drm=0; mali=0; pad=0
+      [ -w /dev/dri/card0 ] && drm=1
+      if [ "$R36_NEEDMALI" = 0 ] || [ -w /dev/mali0 ]; then mali=1; fi
+      for e in $(awk -v re="$R36_PADMATCH" "/^N: Name=/{m=(tolower(\$0) ~ re)} m && /^H: Handlers=/{print}" /proc/bus/input/devices 2>/dev/null | grep -oE "event[0-9]+"); do
+        [ -r /dev/input/$e ] && { pad=1; break; }
+      done
+      [ $((drm + mali + pad)) = 3 ] && { echo "ok after $((n * 50)) ms"; exit 0; }
+      [ $n -ge 60 ] && { echo "NOT ready after 3 s: card0=$drm mali0=$mali joypad=$pad"; exit 1; }
+      sleep 0.05; n=$((n + 1))
+    done' 2>&1
+}
+
+# a failed menu start leaves a readable file on the games card: /roms/r36-debug/fastinit-UPTIME.txt (the card is exFAT, readable on a Mac). Only when the menu log has no "video=" after the wait.
+debug_dump() {
+  sleep "${R36_DEBUG_WAIT:-20}"
+  grep -q 'video=' /tmp/r36menu.log 2>/dev/null && exit 0
+  dd=${R36_DEBUG_DIR:-/roms/r36-debug}; mkdir -p "$dd" 2>/dev/null || exit 0
+  read -r up _ < /proc/uptime; f="$dd/fastinit-${up%.*}.txt"
+  {
+    echo "r36-fastinit debug: no video= in /tmp/r36menu.log after ${R36_DEBUG_WAIT:-20} s. uptime $up s, kernel $(uname -r)"
+    echo "== systemctl is-system-running"; timeout 3 systemctl is-system-running 2>&1
+    echo "== dmesg"; timeout 5 dmesg 2>&1
+    echo "== ps -ef"; timeout 5 ps -ef 2>&1
+    echo "== ls -l /dev/dri /dev/input /dev/mali0 /dev/dma_heap"; ls -l /dev/dri /dev/input /dev/mali0 /dev/dma_heap 2>&1
+    echo "== /proc/bus/input/devices"; cat /proc/bus/input/devices 2>&1
+    echo "== id of user ark"; id ark 2>&1
+    for g in $D/*; do [ -f "$g" ] && { echo "== $g"; head -c 20000 "$g" 2>&1; }; done
+    for g in /tmp/r36-frontend.log /tmp/r36menu.log /tmp/r36-frontend.stdout; do echo "== $g"; tail -c 20000 "$g" 2>&1; done
+  } > "$f" 2>&1
+  sync
+  k "debug dump written: $f"
+  exit 0
+}
+
+case $STAGE in
+stopudev) stop_udev; exit 0 ;;
+debug) debug_dump ;;
+recovery)
+  # recovery check = recovery-check.service (/usr/local/bin/recovery-runner.sh runs /boot/recovery.sh, working directory /boot). Own limit: 90 s. Then BOOT is unmounted again and the check is done.
+  rm -f $D/recovery-todo
+  mount -n -o remount,rw /boot 2>/dev/null
+  ( cd /boot && exec timeout 90 /usr/local/bin/recovery-runner.sh )
+  umount -n /boot 2>/dev/null
+  : > $D/recovery
+  k "recovery.sh ran, recovery check done"
+  exit 0 ;;
+esac
 
 [ -r /proc/mounts ] || mount -n -t proc -o nosuid,nodev,noexec proc /proc 2>/dev/null
 mnt sysfs sysfs /sys nosuid,nodev,noexec
@@ -30,13 +109,16 @@ mkdir -p $D 2>/dev/null
 [ -L /tmp ] || mnt tmpfs tmpfs /tmp mode=1777,strictatime,nosuid,nodev,size=50%,nr_inodes=1m   # same as tmp.mount
 k "api file systems and /tmp done"
 
-# Recovery check = recovery-check.service (/usr/local/bin/recovery-runner.sh runs /boot/recovery.sh when it is executable, working directory /boot).
-# BOOT is mounted read-only for the look and unmounted again: systemd then fscks and mounts it as before (boot.mount). Only a recovery.sh gets it read-write.
-if mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null; then
+# Recovery check = recovery-check.service (the safety step, before the menu).
+# BOOT is mounted read-only for the look and unmounted again: systemd then fscks and mounts it as before (boot.mount). A recovery.sh is run by r36-fastinit (stage recovery,
+# outside the 30 s limit); this script then runs a second time and finds /run/r36-fastinit/recovery.
+if [ -e $D/recovery ]; then
+  :
+elif mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null; then
   if [ -x /boot/recovery.sh ]; then
-    k "recovery.sh found, running it"
-    mount -n -o remount,rw /boot 2>/dev/null
-    ( cd /boot && exec timeout 90 /usr/local/bin/recovery-runner.sh )
+    k "recovery.sh found, r36-fastinit runs it"
+    : > $D/recovery-todo
+    exit 0
   fi
   umount -n /boot 2>/dev/null
   : > $D/recovery
@@ -45,12 +127,23 @@ else
   k "recovery check NOT done: cannot mount $BOOTDEV (recovery-check.service will do it)"
 fi
 
+# Early udevd: device permissions for the menu (see the top). Started before the modules so the nodes they create get their rules by uevent; the devices that exist already
+# (input, drm, misc = /dev/mali0, dma_heap, graphics) get a trigger. Any failure here only means the menu is not started early.
+if [ -x $UDEVD ]; then
+  mkdir -p /run/udev 2>/dev/null
+  $UDEVD >$D/udevd.log 2>&1 </dev/null &
+  echo $! > $D/udevd.pid
+  n=0; while [ ! -S /run/udev/control ] && [ $n -lt 100 ]; do sleep 0.01; n=$((n + 1)); done
+  [ -S /run/udev/control ] && k "early udevd up after $((n * 10)) ms" || k "early udevd: no control socket after 1 s"
+fi
+
 # Driver modules the menu needs (GPU, pad): the list of systemd-modules-load, started now in parallel (systemd-modules-load finds them loaded).
 mods=
 if [ -r /etc/modules-load.d/k7.conf ]; then
   while read -r m _; do case $m in ''|'#'*|';'*) ;; *) mods="$mods $m" ;; esac; done < /etc/modules-load.d/k7.conf
 fi
 [ -n "$mods" ] && { modprobe -ab $mods >/dev/null 2>&1 & }
+[ -e $D/udevd.pid ] && { timeout 5 udevadm trigger --action=add --type=devices -s drm -s input -s misc -s dma_heap -s graphics >>$D/udevd.log 2>&1; k "early udev trigger done"; }
 
 # /roms and the Tools bind mount: the lines of /etc/fstab (roms.mount, opt-system-Tools.mount). systemd finds them mounted.
 roms=0
@@ -64,7 +157,11 @@ if [ -x /usr/local/bin/r36-hpatt.sh ]; then
 fi
 
 # menu supervisor = emulationstation.service (User=ark, WorkingDirectory=/home/ark, SDL_VIDEO_EGL_DRIVER, LimitNICE=-20, own session). Not started when a step above failed.
+perm=skipped
 if [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
+  if [ "${R36_PERMWAIT:-1}" = 0 ]; then perm=ok; else perm=$(wait_perm); rc=$?; k "devices for user ark: $perm"; [ $rc = 0 ] || perm=; fi
+fi
+if [ -n "$perm" ] && [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
   (
     cd /home/ark 2>/dev/null
     export HOME=/home/ark USER=ark LOGNAME=ark SHELL=/bin/bash SDL_VIDEO_EGL_DRIVER=libEGL.so
@@ -76,5 +173,8 @@ if [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ];
 else
   k "menu supervisor NOT started early (emulationstation.service starts it)"
 fi
+# the debug dump (background, low priority, own session): only writes when the menu has no video= after 20 s
+[ $roms = 1 ] && { ( R36_FI_STAGE=debug exec setsid nice -n 10 /bin/sh "$0" ) </dev/null >/dev/null 2>&1 & }
+stop_udev
 k "done, systemd next"
 exit 0
