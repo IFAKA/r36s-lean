@@ -5,7 +5,9 @@ with the three boot-time cuts applied:
   2. early menu: emulationstation.service.d/early.conf, recovery-check and r36-hpatt drop-ins (same block) + payload/r36-frontend.sh with wait_devices
   3. quiet kernel: loglevel=3 in BOOT boot.ini and extlinux/extlinux.conf (tools/leanimg4/boot.ini, payload/extlinux.conf)
 Same btrfs edit path as build4.py (Alpine VM job, vmrun). The base image is never changed. Needs manifest2.json.gz and rga/ next to the output (copied from the base dir).
-Usage: build_boottime.py [--base IMG]"""
+Usage: build_boottime.py [--base IMG] [--name NAME] [--trace]
+  --trace: the DIAGNOSTIC image (use --name trace): the empty marker file r36-fastinit-trace on BOOT turns on payload/r36-fastinit-tr (lines on the screen, in dmesg and in /boot/fastinit-trace.txt).
+  Production builds (no --trace) have the helper file but NO marker, so nothing is written to BOOT and the screen stays as before."""
 import argparse, hashlib, os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import vmrun
@@ -26,6 +28,7 @@ modprobe btrfs 2>/dev/null; mkdir -p /m
 mount -o compress-force=zlib:9,noatime,nospace_cache /dev/vda /m || echo MOUNT-FAIL
 '''
 POST = r'''
+wget -q -O /tmp/fi4 $H/x/r36-fastinit-tr && cat /tmp/fi4 > /m/usr/local/sbin/r36-fastinit-tr && chmod 755 /m/usr/local/sbin/r36-fastinit-tr && chown 0:0 /m/usr/local/sbin/r36-fastinit-tr && echo FASTINIT-TR-OK
 wget -q -O /tmp/fe.sh $H/x/r36-frontend.sh && cat /tmp/fe.sh > /m/usr/local/bin/r36-frontend.sh && echo FRONTEND-OK
 printf 'variant: boottime (settle cut, early menu, loglevel 3, r36-fastinit when boot.ini has init=)\n' >> /m/etc/r36-build-id
 ls -l /m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf
@@ -37,7 +40,7 @@ echo JOB-OK
 '''
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (the no-initrd image: --base leanimg4-initrd.img --name fast)'); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--trace', action='store_true', help='add the marker file r36-fastinit-trace on BOOT (diagnostic image)'); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (the no-initrd image: --base leanimg4-initrd.img --name fast)'); a = ap.parse_args()
     img = os.path.join(OUT, 'leanimg4-%s.img' % a.name); tmp = img + '.part'
     os.makedirs(OUT, exist_ok=True)
     free = shutil.disk_usage('/').free / 2**30
@@ -46,14 +49,17 @@ def main():
     subprocess.run(['cp', '-c', a.base, tmp], check=True)
     logf = os.path.join(OUT, 'vm-%s.log' % a.name)
     fe = open(os.path.join(HERE, 'payload/r36-frontend.sh'), 'rb').read()
-    rc = vmrun.run_job(os.path.join(OUT, 'vm'), PRE + block() + POST, disks=[(tmp, P2, WIN)], routes={'/x/r36-frontend.sh': lambda w: w.write(fe), **{'/x/' + n: (lambda n=n: (lambda w: w.write(open(os.path.join(HERE, 'payload', n), 'rb').read())))() for n in FAST}}, mem_mb=2048, cpus=4, log=logf, timeout=900)
+    rc = vmrun.run_job(os.path.join(OUT, 'vm'), PRE + block() + POST, disks=[(tmp, P2, WIN)], routes={'/x/r36-frontend.sh': lambda w: w.write(fe), '/x/r36-fastinit-tr': lambda w: w.write(open(os.path.join(HERE, 'payload/r36-fastinit-tr'), 'rb').read()), **{'/x/' + n: (lambda n=n: (lambda w: w.write(open(os.path.join(HERE, 'payload', n), 'rb').read())))() for n in FAST}}, mem_mb=2048, cpus=4, log=logf, timeout=900)
     txt = open(logf, 'rb').read().decode(errors='replace'); print('VM rc', rc, logf)
-    assert 'JOB-OK' in txt and 'BOOTTIME-OK' in txt and 'FRONTEND-OK' in txt and all(x in txt for x in ('FASTINIT-OK', 'FASTINIT-MAIN-OK', 'ES-ADOPT-OK')) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt, 'VM job failed: ' + logf
+    assert 'JOB-OK' in txt and 'BOOTTIME-OK' in txt and 'FRONTEND-OK' in txt and all(x in txt for x in ('FASTINIT-OK', 'FASTINIT-MAIN-OK', 'ES-ADOPT-OK', 'FASTINIT-TR-OK')) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt, 'VM job failed: ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(a.base)
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
     for src, dst in (('boot.ini', '::boot.ini'), ('payload/extlinux.conf', '::extlinux/extlinux.conf')):
         assert open(os.path.join(HERE, src)).read().count('loglevel=3') == 1
         subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (tmp, P1), os.path.join(HERE, src), dst], check=True, env=env)
+    if a.trace:
+        mk = os.path.join(OUT, 'r36-fastinit-trace.marker'); open(mk, 'wb').close()
+        subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (tmp, P1), mk, '::r36-fastinit-trace'], check=True, env=env); os.remove(mk)
     os.replace(tmp, img)
     h = hashlib.sha1(); s = hashlib.sha256()
     with open(img, 'rb') as f:

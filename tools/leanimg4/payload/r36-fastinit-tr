@@ -1,0 +1,119 @@
+#!/bin/sh
+# r36-fastinit-tr: the trace helper of r36-fastinit and r36-fastinit-main (DIAGNOSTIC; it does nothing unless the FAT BOOT partition holds a file named r36-fastinit-trace at its root).
+# Why it is a separate program: it runs as a child, so a mistake here can never stop the wrapper from starting systemd.
+# Commands:  probe       mount proc, devtmpfs, BOOT read-only; marker found -> remount BOOT rw,sync and keep it mounted (exit 0); no marker -> unmount BOOT again (exit 1, nothing was written)
+#            wstart      the first wrapper line (with PATH as the kernel gave it, /bin/sh target, kernel version)
+#            line TEXT   one line "[uptime] TEXT" to the screen (/dev/tty1, else /dev/console), to the kernel log (/dev/kmsg, not when R36_TR_NOKMSG=1) and appended to /boot/fastinit-trace.txt
+#            spawn       start `job` in its own session at nice 10 (returns at once)
+#            job         at 25 s and 60 s after the kernel started: dump (full dump to the BOOT file, one short summary line to the screen)
+#            close       sync, unmount BOOT
+# R36_TRACE=1 (set by the wrapper after a successful probe) is needed for wstart, line, spawn, job. A BOOT that systemd mounted is used as it is (remounted rw for the write, ro again after).
+ORIGPATH=${PATH-unset}
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+BOOTDEV=${R36_BOOTDEV:-/dev/mmcblk0p1}
+F=/boot/fastinit-trace.txt
+MK=/boot/r36-fastinit-trace
+D=/run/r36-fastinit
+GOT=
+
+ism() { while read -r _ mp _; do [ "$mp" = "$1" ] && return 0; done < /proc/mounts; return 1; }
+upt() { read -r up _ < /proc/uptime 2>/dev/null; echo "${up:-0}"; }
+
+prep() {
+  [ -r /proc/mounts ] || mount -n -t proc -o nosuid,nodev,noexec proc /proc 2>/dev/null
+  ism /dev || mount -n -t devtmpfs -o mode=0755,nosuid,strictatime devtmpfs /dev 2>/dev/null
+}
+
+# make /boot writable for one write: GOT=m (we mounted it) or r (it was read-only, we remounted it); release undoes it
+ensure() {
+  GOT=
+  if ism /boot; then
+    ro=0
+    while read -r _ mp _ o _; do [ "$mp" = /boot ] && case ",$o," in *,ro,*) ro=1 ;; esac; done < /proc/mounts
+    [ $ro = 0 ] && return 0
+    mount -n -o remount,rw,sync /boot 2>/dev/null && { GOT=r; return 0; }
+    return 1
+  fi
+  mount -n -t vfat -o rw,sync "$BOOTDEV" /boot 2>/dev/null && { GOT=m; return 0; }
+  return 1
+}
+release() {
+  case $GOT in
+  m) umount -n /boot 2>/dev/null ;;
+  r) mount -n -o remount,ro /boot 2>/dev/null ;;
+  esac
+  GOT=
+}
+
+line() {
+  u=$(upt); m="$*"
+  ( echo "[$u] $m" > /dev/tty1 ) 2>/dev/null || ( echo "[$u] $m" > /dev/console ) 2>/dev/null
+  [ "${R36_TR_NOKMSG:-0}" = 1 ] || ( echo "r36-fastinit: $m (uptime $u s)" > /dev/kmsg ) 2>/dev/null
+  if ensure; then
+    [ -e $MK ] && echo "[$u] $m" >> $F 2>/dev/null
+    release
+  fi
+}
+
+full_dump() {
+  echo "=== dump at $1 s: uptime $(upt) s, kernel $(uname -r), pid1 $(cat /proc/1/comm 2>&1)"
+  echo "== systemctl is-system-running"; timeout 3 systemctl is-system-running 2>&1
+  echo "== systemctl list-jobs"; timeout 3 systemctl list-jobs --no-pager 2>&1 | head -40
+  echo "== dmesg (last 150)"; timeout 5 dmesg 2>&1 | tail -150
+  echo "== ps -ef"; timeout 5 ps -ef 2>&1
+  echo "== ls -l /dev/dri /dev/input /dev/mali0 /dev/dma_heap"; ls -l /dev/dri /dev/input /dev/mali0 /dev/dma_heap 2>&1
+  echo "== /proc/bus/input/devices"; cat /proc/bus/input/devices 2>&1
+  echo "== id ark"; id ark 2>&1
+  echo "== /proc/mounts"; cat /proc/mounts 2>&1
+  for g in $D/*; do [ -f "$g" ] && { echo "== $g"; head -c 20000 "$g" 2>&1; }; done
+  for g in /tmp/r36-frontend.log /tmp/r36menu.log /tmp/r36-frontend.stdout; do echo "== $g"; tail -c 20000 "$g" 2>&1; done
+}
+
+dump() {
+  st=$(timeout 3 systemctl is-system-running 2>&1 | head -1)
+  jobs=$(timeout 3 systemctl list-jobs --no-legend --no-pager 2>/dev/null | grep -c .)
+  fe=$(ps -ef 2>/dev/null | grep -c '[r]36-frontend')
+  last=$(dmesg 2>/dev/null | tail -1 | cut -c1-50)
+  line "dump $1 s: sys=${st:-none} jobs=$jobs frontend=$fe | $last"
+  if ensure; then
+    if [ -e $MK ]; then full_dump "$1" >> $F 2>&1; fi
+    release
+  fi
+}
+
+case $1 in
+probe)
+  prep
+  mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null || exit 1
+  if [ -e $MK ]; then
+    mount -n -o remount,rw,sync /boot 2>/dev/null || { umount -n /boot 2>/dev/null; exit 1; }
+    exit 0
+  fi
+  umount -n /boot 2>/dev/null
+  exit 1 ;;
+wstart)
+  [ "${R36_TRACE:-0}" = 1 ] || exit 0
+  line "wrapper start PATH=$ORIGPATH sh=$(readlink /bin/sh) kernel=$(uname -r)" ;;
+line)
+  [ "${R36_TRACE:-0}" = 1 ] || exit 0
+  shift
+  line "$@" ;;
+spawn)
+  [ "${R36_TRACE:-0}" = 1 ] || exit 0
+  ( setsid nice -n 10 /bin/sh "$0" job </dev/null >/dev/null 2>&1 & ) ;;
+job)
+  [ "${R36_TRACE:-0}" = 1 ] || exit 0
+  for t in 25 60; do
+    while :; do
+      read -r up _ < /proc/uptime; [ "${up%.*}" -ge $t ] && break
+      sleep 1
+    done
+    dump $t
+  done ;;
+close)
+  sync
+  ism /boot && umount -n /boot 2>/dev/null
+  exit 0 ;;
+esac
+exit 0

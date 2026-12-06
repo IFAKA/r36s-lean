@@ -19,10 +19,15 @@ D=/run/r36-fastinit
 BOOTDEV=${R36_BOOTDEV:-/dev/mmcblk0p1}
 UDEVD=/usr/lib/systemd/systemd-udevd
 STAGE=${R36_FI_STAGE:-all}
+# Trace (diagnostic images only, see r36-fastinit-tr): T=1 when the wrapper found the marker file r36-fastinit-trace on BOOT and left BOOT mounted rw. Without T nothing here changes.
+# tr = one line to the screen (/dev/tty1), the kernel log (/dev/kmsg) and /boot/fastinit-trace.txt. k = the old kernel log line, in trace mode the same as tr.
+T=${R36_TRACE:-0}
+TRH=/usr/local/sbin/r36-fastinit-tr
+tr() { [ "$T" = 1 ] && timeout 10 /bin/sh $TRH line "$*"; return 0; }
 
 ism() { while read -r _ m _; do [ "$m" = "$1" ] && return 0; done < /proc/mounts; return 1; }
-k() { read -r up _ < /proc/uptime; echo "r36-fastinit: $* (uptime $up s)" 2>/dev/null > /dev/kmsg; }
-mnt() { ism "$3" || mount -n -t "$1" -o "$4" "$2" "$3" 2>/dev/null; }   # type source dir options (the options systemd uses for the same mount)
+k() { if [ "$T" = 1 ]; then tr "$*"; else read -r up _ < /proc/uptime; echo "r36-fastinit: $* (uptime $up s)" 2>/dev/null > /dev/kmsg; fi; }
+mnt() { ism "$3" && return 0; mount -n -t "$1" -o "$4" "$2" "$3" 2>/dev/null; r=$?; tr "mount $3 rc=$r"; return $r; }   # type source dir options (the options systemd uses for the same mount)
 
 # stop the early udevd: ask it to exit, wait up to 3 s, then kill what is left (its workers are named systemd-udevd or (udev-worker)).
 stop_udev() {
@@ -87,14 +92,16 @@ debug) debug_dump ;;
 recovery)
   # recovery check = recovery-check.service (/usr/local/bin/recovery-runner.sh runs /boot/recovery.sh, working directory /boot). Own limit: 90 s. Then BOOT is unmounted again and the check is done.
   rm -f $D/recovery-todo
-  mount -n -o remount,rw /boot 2>/dev/null
+  tr "recovery.sh starts"
+  [ "$T" = 1 ] || mount -n -o remount,rw /boot 2>/dev/null
   ( cd /boot && exec timeout 90 /usr/local/bin/recovery-runner.sh )
-  umount -n /boot 2>/dev/null
+  [ "$T" = 1 ] || umount -n /boot 2>/dev/null
   : > $D/recovery
   k "recovery.sh ran, recovery check done"
   exit 0 ;;
 esac
 
+tr "main start stage=$STAGE pid=$$"
 [ -r /proc/mounts ] || mount -n -t proc -o nosuid,nodev,noexec proc /proc 2>/dev/null
 mnt sysfs sysfs /sys nosuid,nodev,noexec
 mnt devtmpfs devtmpfs /dev mode=0755,nosuid,strictatime
@@ -114,13 +121,13 @@ k "api file systems and /tmp done"
 # outside the 30 s limit); this script then runs a second time and finds /run/r36-fastinit/recovery.
 if [ -e $D/recovery ]; then
   :
-elif mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null; then
+elif [ "$T" = 1 ] || mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null; then   # trace mode: BOOT is mounted already (rw), keep it
   if [ -x /boot/recovery.sh ]; then
     k "recovery.sh found, r36-fastinit runs it"
     : > $D/recovery-todo
     exit 0
   fi
-  umount -n /boot 2>/dev/null
+  [ "$T" = 1 ] || umount -n /boot 2>/dev/null
   : > $D/recovery
   k "recovery check done"
 else
@@ -131,6 +138,7 @@ fi
 # (input, drm, misc = /dev/mali0, dma_heap, graphics) get a trigger. Any failure here only means the menu is not started early.
 if [ -x $UDEVD ]; then
   mkdir -p /run/udev 2>/dev/null
+  tr "early udevd starting"
   $UDEVD >$D/udevd.log 2>&1 </dev/null &
   echo $! > $D/udevd.pid
   n=0; while [ ! -S /run/udev/control ] && [ $n -lt 100 ]; do sleep 0.01; n=$((n + 1)); done
@@ -142,6 +150,7 @@ mods=
 if [ -r /etc/modules-load.d/k7.conf ]; then
   while read -r m _; do case $m in ''|'#'*|';'*) ;; *) mods="$mods $m" ;; esac; done < /etc/modules-load.d/k7.conf
 fi
+tr "modprobe starts: $mods"
 [ -n "$mods" ] && { modprobe -ab $mods >/dev/null 2>&1 & }
 [ -e $D/udevd.pid ] && { timeout 5 udevadm trigger --action=add --type=devices -s drm -s input -s misc -s dma_heap -s graphics >>$D/udevd.log 2>&1; k "early udev trigger done"; }
 
@@ -159,7 +168,7 @@ fi
 # menu supervisor = emulationstation.service (User=ark, WorkingDirectory=/home/ark, SDL_VIDEO_EGL_DRIVER, LimitNICE=-20, own session). Not started when a step above failed.
 perm=skipped
 if [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
-  if [ "${R36_PERMWAIT:-1}" = 0 ]; then perm=ok; else perm=$(wait_perm); rc=$?; k "devices for user ark: $perm"; [ $rc = 0 ] || perm=; fi
+  if [ "${R36_PERMWAIT:-1}" = 0 ]; then perm=ok; else perm=$(wait_perm); rc=$?; k "devices for user ark: $perm"; [ "$T" = 1 ] && { m=$(stat -c '%n %a %U:%G' /dev/dri/card0 /dev/mali0 /dev/input/event* 2>&1); tr "modes: $(echo $m)"; }; [ $rc = 0 ] || perm=; fi
 fi
 if [ -n "$perm" ] && [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
   (
@@ -176,5 +185,6 @@ fi
 # the debug dump (background, low priority, own session): only writes when the menu has no video= after 20 s
 [ $roms = 1 ] && { ( R36_FI_STAGE=debug exec setsid nice -n 10 /bin/sh "$0" ) </dev/null >/dev/null 2>&1 & }
 stop_udev
+tr "main: recovery=$([ -e $D/recovery ] && echo yes || echo no) roms=$roms frontend.pid=$(cat $D/frontend.pid 2>/dev/null)"
 k "done, systemd next"
 exit 0
