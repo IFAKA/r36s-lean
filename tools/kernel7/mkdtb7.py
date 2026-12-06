@@ -1,6 +1,7 @@
 """Build the R36S 7.x dtb from the ROCKNIX r36s dtb with our five edits.
-usage: python3 -I mkdtb7.py [--otg-phy] ROCKNIX_R36S.dtb STOCK_4.4.dtb OUT.dtb [OUT_PANEL_TXT]
+usage: python3 -I mkdtb7.py [--otg-phy] [--otg-peripheral] ROCKNIX_R36S.dtb STOCK_4.4.dtb OUT.dtb [OUT_PANEL_TXT]
   --otg-phy: extra edit for the usbdev image only (u2phy_otg okay, see main())
+  --otg-peripheral (needs --otg-phy; EXPERIMENT, usbdev2 spare dtb only): usb20_otg dr_mode peripheral and role-switch-default-mode peripheral (see main())
 Edits (all in the dts, the place where each board number lives):
  1 bake the stock panel (generic-dsi panel_description) into dsi panel@0 (our u-boot has no 'fdt apply')
  2 delete CPU opp-1416000000 turbo node (cap stays 1296 MHz)
@@ -112,6 +113,10 @@ def main():
     # a disabled PHY makes the kernel's phy_get() return -ENODEV, dwc2 then runs with no PHY (no phy init/power_on), which is not a safe base for device mode.
     otg_phy = '--otg-phy' in sys.argv
     if otg_phy: sys.argv.remove('--otg-phy')
+    # --otg-peripheral (EXPERIMENT, usbdev2 spare dtb, not the default): dr_mode peripheral makes dwc2 power the PHY itself in udc_start (gadget.c:4564, phy_power_on) and
+    # role-switch-default-mode peripheral makes dwc2_ovr_init set the B-session override (drd.c:32-33), so no VBUS detect (PHY bvalid) is needed. No host mode then.
+    otg_peri = '--otg-peripheral' in sys.argv
+    if otg_peri: sys.argv.remove('--otg-peripheral'); assert otg_phy
     rk, stock, out = sys.argv[1:4]
     dts = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', rk], capture_output=True, text=True).stdout
     acc, notes = panel_desc(stock)
@@ -291,6 +296,10 @@ def main():
         i = dts.index('u2phy_otg: otg-port {'); j = dts.index('};', i)
         assert dts[i:j].count('status = "disabled";') == 1
         dts = dts[:i] + dts[i:j].replace('status = "disabled";', 'status = "okay";') + dts[j:]
+    if otg_peri:
+        i = dts.index('\tusb20_otg: usb@ff300000 {'); j = dts.index('\n\t};', i); b = dts[i:j]
+        assert b.count('dr_mode = "otg";') == 1 and b.count('role-switch-default-mode = "host";') == 1
+        dts = dts[:i] + b.replace('dr_mode = "otg";', 'dr_mode = "peripheral";').replace('role-switch-default-mode = "host";', 'role-switch-default-mode = "peripheral";') + dts[j:]
     open(out + '.dts', 'w').write(dts)
     r = subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', out, out + '.dts'], capture_output=True, text=True)
     if r.returncode: print(r.stderr); sys.exit(1)

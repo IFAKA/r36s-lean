@@ -14,9 +14,10 @@ V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
 USBDEV = os.path.basename(img).startswith(('leanimg4-usbdev', 'leanimg4-roms2'))   # option image: console over the OTG USB-C cable (BT15-BT18); every other image must have none of it
 FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev', 'leanimg4-roms2'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
-ROMS2 = os.path.basename(img).startswith('leanimg4-roms2')   # card 2 mounted early by r36-fastinit-main + working rescan unit (BT19)
+ROMS2 = os.path.basename(img).startswith(('leanimg4-roms2', 'leanimg4-usbdev2'))   # card 2 mounted early by r36-fastinit-main + working rescan unit (BT19)
 INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev', 'leanimg4-roms2'))
-TRACE = os.path.basename(img).startswith('leanimg4-trace')   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
+USB2 = os.path.basename(img).startswith('leanimg4-usbdev2')   # usbdev2 = usbdev + USB diagnostics + trace marker + spare peripheral dtb (BT20)
+TRACE = os.path.basename(img).startswith(('leanimg4-trace', 'leanimg4-usbdev2'))   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
 # (INI above: no-udev initrd on BOOT, old one kept as initrd.stock)
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
 man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
@@ -223,7 +224,7 @@ if V4:
     # K03 BOOT: exactly the wanted file set, no 4.4 / selector / flag files
     top = [l.strip().lstrip(':/') for l in (mt('mdir', '-b', '::') or b'').decode().split('\n') if l.strip()]
     HW = ['rk3326-odroidgo3-linux.dtb', 'rk3326-odroidgo2-linux.dtb', 'rk3326-odroidgo2-linux-v11.dtb', 'rk3326-anbernic-rg351v.dtb', 'rk3326-gameconsole-r33s.dtb', 'rk3326-gameforce-chi.dtb', 'rk3326-magicx-xu10.dtb', 'rk-kernel.dtb']
-    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set()) | ({'r36-usbdev'} if USBDEV else set())
+    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set()) | ({'r36-usbdev'} if USBDEV else set()) | ({'rk3326-y3506-peri.dtb'} if USB2 else set())
     chk('K03 BOOT holds only: %s (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/)' % ' '.join(sorted(wantset)), {x.lower().rstrip('/') for x in top} == {x.lower() for x in wantset}, str(sorted(set(top) ^ wantset)))
     free = (mt('mdir', '::') or b'').decode().strip().split('\n')[-1]
     fb = int(''.join(c for c in free.split('bytes')[0] if c.isdigit()) or 0)
@@ -394,6 +395,16 @@ if V4:
             ok19 = ok19 and b'ID_FS_LABEL}=="ROMS"' in rd('/etc/udev/rules.d/61-r36-roms2.rules') and 'MENU=${R36_MENU:-/usr/bin/emulationstation/emulationstation}' in rd('/usr/local/bin/r36-frontend.sh').decode()
             chk('BT19 card 2 early: r36-fastinit-main starts the /roms2 job after /roms and before the device wait, joins it before the menu supervisor only (node polled at most 1 s, label ROMS checked with blkid, same options as fstab), writes /run/r36-fastinit/roms2; the rescan unit (late card) skips itself then and matches the menu by command line (pkill -f, not -x: the 16-letter name is cut to 15 by the kernel); fstab, udev rule and enabled link unchanged',
                 ok19, str((j_job, j_perm, j_wait, j_sup)))
+        # BT20 usbdev2 diagnostic: USB state in every trace dump, retry on a cable event, spare peripheral dtb
+        if USB2:
+            trh2 = rd('/usr/local/sbin/r36-fastinit-tr').decode(); sc2 = rd('/usr/local/sbin/r36-usbdev').decode()
+            peri = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', '/dev/stdin'], input=mt('mtype', '::rk3326-y3506-peri.dtb') or b'', capture_output=True).stdout.decode()
+            ok20 = 'for t in 25 60 120; do' in trh2 and 'usb_snap "dump $1 s"' in trh2 and 'usbsnap)' in trh2 and 'has_marker || exit 0' in trh2 and 'lock()' in trh2
+            ok20 = ok20 and all(x in trh2 for x in ('/proc/interrupts', '/sys/class/udc', 'soft_connect', '/sys/class/usb_role', 'ff300000.usb/$f', 'state params regdump', '/sys/class/regulator', 'ip link show usb0', 'ff2c0000'))
+            ok20 = ok20 and all(x in sc2 for x in ('retry_loop()', 'cycle_role()', 'RETRY_MAX:-240', 'sleep 0.5', 'usbsnap', 'Couldn\'t set device mode'))
+            ok20 = ok20 and sc2 == pay2('r36-usbdev').decode() and trh2 == pay2('r36-fastinit-tr').decode()
+            ok20 = ok20 and has_marker and 'dr_mode = "otg";' in dtb_txt and 'dr_mode = "peripheral";' in peri and 'role-switch-default-mode = "peripheral";' in peri and peri.count('status = "okay";') > 0 and ph_st == 'okay'
+            chk('BT20 usbdev2: trace dumps at 25/60/120 s each include a USB snapshot (interrupts, udc state/soft_connect, role, GRF phy regs, dwc2 debugfs, regulators, usb0); r36-usbdev retries (host then device) on a cable event for at most 120 s; script and helper equal the payload; marker on BOOT; default dtb dr_mode otg, spare rk3326-y3506-peri.dtb dr_mode peripheral', ok20, str(ok20))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))

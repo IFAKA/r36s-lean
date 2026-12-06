@@ -5,7 +5,8 @@
 #            wstart      the first wrapper line (with PATH as the kernel gave it, /bin/sh target, kernel version)
 #            line TEXT   one line "[uptime] TEXT" to the screen (/dev/tty1, else /dev/console), to the kernel log (/dev/kmsg, not when R36_TR_NOKMSG=1) and appended to /boot/fastinit-trace.txt
 #            spawn       start `job` in its own session at nice 10 (returns at once)
-#            job         at 25 s and 60 s after the kernel started: dump (full dump to the BOOT file, one short summary line to the screen)
+#            job         at 25 s, 60 s and 120 s after the kernel started: dump (full dump to the BOOT file, one short summary line to the screen)
+#            usbsnap TXT one USB state snapshot (usb_snap below) labelled TXT, appended to the BOOT file; called by r36-usbdev (usbdev2 image). Does nothing and writes nothing unless BOOT has the marker file.
 #            close       sync, unmount BOOT
 # R36_TRACE=1 (set by the wrapper after a successful probe) is needed for wstart, line, spawn, job. A BOOT that systemd mounted is used as it is (remounted rw for the write, ro again after).
 ORIGPATH=${PATH-unset}
@@ -56,6 +57,43 @@ line() {
   fi
 }
 
+# USB state for the OTG controller (usbdev2 diagnostic). Read-only: sysfs, debugfs, /proc, GRF registers through the regmap debugfs (never the dwc2 registers by /dev/mem: a gated clock could hang the bus).
+# GRF usb2phy (rockchip,px30-usb2phy = rk3328 table in phy-rockchip-inno-usb2.c): 0x100 phy_sus, 0x110 det_en, 0x114 det_st, 0x118 det_clr, 0x120 status (bit9 utmi_bvalid, bit10 avalid, bit6 id, bits5:4 linestate).
+usb_snap() {
+  echo "=== usb snapshot '$1' at uptime $(upt) s"
+  echo "-- /proc/interrupts (usb2phy, bvalid, id, dwc2, usb)"; grep -iE 'usb2phy|bvalid|otg|dwc2|ff300000|usb' /proc/interrupts 2>&1
+  echo "-- udc"; for u in /sys/class/udc/*; do [ -e "$u" ] && echo "$u state=$(cat $u/state 2>&1) soft_connect=$(cat $u/soft_connect 2>&1) speed=$(cat $u/current_speed 2>&1) is_otg=$(cat $u/is_otg 2>&1)"; done
+  echo "-- usb_role"; for r in /sys/class/usb_role/*; do [ -e "$r" ] && echo "$r role=$(cat $r/role 2>&1)"; done
+  echo "-- gadget"; for g in /sys/kernel/config/usb_gadget/*; do [ -e "$g" ] && echo "$g UDC=$(cat $g/UDC 2>&1)"; done
+  mountpoint -q /sys/kernel/debug 2>/dev/null || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+  echo "-- GRF usb2phy registers (regmap debugfs)"
+  rm_=; for d in /sys/kernel/debug/regmap/*ff2c0000*; do [ -r "$d/registers" ] && rm_=$d; done
+  if [ -n "$rm_" ]; then grep -E '^0*(100|104|108|110|114|118|11c|120):' "$rm_/registers" 2>&1; else
+    echo "no regmap debugfs for ff2c0000 ($(ls /sys/kernel/debug/regmap 2>&1 | tr '\\n' ' ' | cut -c1-200)); trying busybox devmem"
+    for a in 0xff2c0100 0xff2c0110 0xff2c0114 0xff2c0120; do echo "$a $(timeout 2 busybox devmem $a 2>&1)"; done
+  fi
+  if [ -e /boot/r36-usbdev ] || [ -e /run/r36-usbdev.log ]; then
+    echo "-- dwc2 debugfs (only with the usbdev flag)"
+    for f in state params regdump; do echo "- $f"; timeout 3 cat /sys/kernel/debug/usb/ff300000.usb/$f 2>&1 | head -120; done
+  fi
+  echo "-- regulators (name state microvolts)"; for r in /sys/class/regulator/regulator.*; do [ -e "$r/name" ] && echo "$(basename $r) $(cat $r/name 2>&1) $(cat $r/state 2>&1) $(cat $r/microvolts 2>&1)"; done
+  echo "-- usb0"; ip link show usb0 2>&1; ip -4 addr show usb0 2>&1
+  echo "-- clk (usb/otg/480)"; grep -iE 'usb|otg|480m' /sys/kernel/debug/clk/clk_summary 2>&1 | head -12
+  echo "-- dmesg usb lines"; timeout 5 dmesg 2>&1 | grep -iE 'dwc2|usb|udc|gadget|phy|otg|vbus|role' | tail -40
+  echo "-- r36-usbdev log"; cat /run/r36-usbdev.log 2>&1
+}
+
+# one writer at a time (the 25/60/120 s job and r36-usbdev both write; one could unmount BOOT under the other)
+lock() { n=0; while ! mkdir /run/r36-tr.lock 2>/dev/null; do n=$((n + 1)); [ $n -gt 100 ] && break; sleep 0.1; done; }
+unlock() { rmdir /run/r36-tr.lock 2>/dev/null; }
+
+# marker present? (BOOT mounted read-only for a look when nobody mounted it)
+has_marker() {
+  if ism /boot; then [ -e $MK ]; return $?; fi
+  mount -n -t vfat -o ro "$BOOTDEV" /boot 2>/dev/null || return 1
+  [ -e $MK ]; r=$?; umount -n /boot 2>/dev/null; return $r
+}
+
 full_dump() {
   echo "=== dump at $1 s: uptime $(upt) s, kernel $(uname -r), pid1 $(cat /proc/1/comm 2>&1)"
   echo "== systemctl is-system-running"; timeout 3 systemctl is-system-running 2>&1
@@ -68,6 +106,7 @@ full_dump() {
   echo "== card 2 evidence: /proc/partitions, mmc and exfat kernel lines (all of dmesg, the last-150 cut above lost them), by-label"; cat /proc/partitions 2>&1; timeout 5 dmesg 2>&1 | grep -iE 'mmc|exfat'; ls -l /dev/disk/by-label 2>&1; timeout 3 blkid 2>&1
   echo "== /proc/mounts"; cat /proc/mounts 2>&1
   for g in $D/*; do [ -f "$g" ] && { echo "== $g"; head -c 20000 "$g" 2>&1; }; done
+  usb_snap "dump $1 s"
   for g in /tmp/r36-frontend.log /tmp/r36menu.log /tmp/r36-frontend.stdout; do echo "== $g"; tail -c 20000 "$g" 2>&1; done
 }
 
@@ -77,10 +116,12 @@ dump() {
   fe=$(ps -ef 2>/dev/null | grep -c '[r]36-frontend')
   last=$(dmesg 2>/dev/null | tail -1 | cut -c1-50)
   line "dump $1 s: sys=${st:-none} jobs=$jobs frontend=$fe | $last"
+  lock
   if ensure; then
     if [ -e $MK ]; then full_dump "$1" >> $F 2>&1; fi
     release
   fi
+  unlock
 }
 
 case $1 in
@@ -105,13 +146,19 @@ spawn)
   ( setsid nice -n 10 /bin/sh "$0" job </dev/null >/dev/null 2>&1 & ) ;;
 job)
   [ "${R36_TRACE:-0}" = 1 ] || exit 0
-  for t in 25 60; do
+  for t in 25 60 120; do
     while :; do
       read -r up _ < /proc/uptime; [ "${up%.*}" -ge $t ] && break
       sleep 1
     done
     dump $t
   done ;;
+usbsnap)
+  has_marker || exit 0
+  lock
+  if ensure; then usb_snap "$2" >> $F 2>&1; release; fi
+  unlock
+  exit 0 ;;
 close)
   sync
   ism /boot && umount -n /boot 2>/dev/null
