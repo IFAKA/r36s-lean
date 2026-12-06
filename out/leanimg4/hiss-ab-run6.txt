@@ -1,0 +1,25 @@
+hiss A/B 2026-12-06: console over USB link, MacBook mic (ffmpeg :0, earbuds off), 1 kHz tone 12000/32768, Master 255, rk817 regs set live over I2C
+T 1796582488.47 start tone-base
+T 1796582490.49 regs tone-base now={'0x41': '0x4c', '0x40': '0x65', '0x38': '0x20'}
+T 1796582494.49 measure-end tone-base
+T 1796582498.53 start tone-r41
+T 1796582500.54 regs tone-r41 now={'0x41': '0x7f', '0x40': '0x65', '0x38': '0x20'}
+T 1796582504.54 measure-end tone-r41
+T 1796582508.61 start tone-r40
+T 1796582510.63 regs tone-r40 now={'0x41': '0x4c', '0x40': '0xa5', '0x38': '0x20'}
+T 1796582514.63 measure-end tone-r40
+T 1796582518.70 start tone-r38
+T 1796582520.71 regs tone-r38 now={'0x41': '0x4c', '0x40': '0x65', '0x38': '0x10'}
+T 1796582524.71 measure-end tone-r38
+T 1796582528.75 start tone-all3
+T 1796582530.78 regs tone-all3 now={'0x41': '0x7f', '0x40': '0xa5', '0x38': '0x10'}
+T 1796582534.78 measure-end tone-all3
+T 1796582538.80 start tone-base2
+T 1796582540.82 regs tone-base2 now={'0x41': '0x4c', '0x40': '0x65', '0x38': '0x20'}
+T 1796582544.82 measure-end tone-base2
+tone-base    tone -57.3 dB  noise2-12k -70.0 dB  noise100-900 -55.6 dB  SNR 12.7
+tone-r41     tone -51.9 dB  noise2-12k -70.4 dB  noise100-900 -55.9 dB  SNR 18.5
+tone-r40     tone -54.2 dB  noise2-12k -70.3 dB  noise100-900 -56.4 dB  SNR 16.1
+tone-r38     tone -53.9 dB  noise2-12k -70.5 dB  noise100-900 -55.7 dB  SNR 16.6
+tone-all3    tone -55.6 dB  noise2-12k -70.4 dB  noise100-900 -56.3 dB  SNR 14.8
+tone-base2   tone -54.8 dB  noise2-12k -70.1 dB  noise100-900 -55.9 dB  SNR 15.4
