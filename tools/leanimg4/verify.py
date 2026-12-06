@@ -320,6 +320,18 @@ if V4:
         fe11 = rd('/usr/local/bin/r36-frontend.sh')
         chk('BT12 /usr/local/bin/r36-frontend.sh equals the payload (waits for systemd before its systemctl calls in evidence()), and r36-fastinit-main starts exactly that file as user ark',
             fe11 == pay2('r36-frontend.sh') and b'/run/systemd/system' in fe11 and b'setpriv --reuid=ark' in rd('/usr/local/sbin/r36-fastinit-main') and b'/usr/local/bin/r36-frontend.sh' in rd('/usr/local/sbin/r36-fastinit-main'))
+        # BT13 device permissions for the early menu: the udev rules that give them exist, the early udevd runs before the modules and stops before systemd, the menu waits for them, the failure dump exists
+        mn = rd('/usr/local/sbin/r36-fastinit-main').decode(); wr13 = rd('/usr/sbin/r36-fastinit').decode()
+        ru = rd('/usr/lib/udev/rules.d/50-udev-default.rules').decode() if '/usr/lib/udev/rules.d/50-udev-default.rules' in nodes else ''
+        mr = rd('/etc/udev/rules.d/60-mali-k7.rules').decode() if '/etc/udev/rules.d/60-mali-k7.rules' in nodes else ''
+        ok13 = ('SUBSYSTEM=="input"' in ru and 'GROUP="input"' in ru and 'GROUP="video"' in ru and 'KERNEL=="mali0"' in mr and 'MODE="0666"' in mr
+                and '/usr/lib/systemd/systemd-udevd' in nodes and '/usr/bin/udevadm' in nodes and '/usr/bin/setpriv' in nodes)
+        i_ud, i_mod, i_trig, i_wait, i_sup, i_stop, i_done = (mn.find(x) for x in ('$UDEVD >$D/udevd.log', 'modprobe -ab', 'udevadm trigger --action=add --type=devices -s drm -s input -s misc -s dma_heap -s graphics', 'perm=$(wait_perm)', 'exec setsid prlimit --nice=40 setpriv', '\nstop_udev\n', 'done, systemd next'))
+        ok13 = ok13 and 0 < i_ud < i_mod < i_trig < i_wait < i_sup < i_stop < i_done
+        ok13 = ok13 and '[ -w /dev/dri/card0 ]' in mn and '[ -r /dev/input/$e ]' in mn and '[ -w /dev/mali0 ]' in mn and 'udevadm control --exit' in mn and '[ $n -ge 60 ]' in mn
+        ok13 = ok13 and '/roms/r36-debug' in mn and 'fastinit-' in mn and all(x in mn for x in ('dmesg', 'ps -ef', '/dev/dri /dev/input /dev/mali0', 'is-system-running', '/tmp/r36-frontend.log', '/tmp/r36menu.log', '/tmp/r36-frontend.stdout', '$D/*')) and 'nice -n 10' in mn
+        ok13 = ok13 and 'timeout 120' not in wr13 and 'timeout 30 /bin/sh $M' in wr13 and 'R36_FI_STAGE=recovery' in wr13 and 'R36_FI_STAGE=stopudev' in wr13 and 'timeout 90' in mn
+        chk('BT13 early menu has device permissions: 50-udev-default.rules (input, video groups) and 60-mali-k7.rules (mali0 0666) exist; r36-fastinit-main starts udevd BEFORE the modules, triggers drm/input/misc/dma_heap/graphics, waits (3 s) until card0, joypad and mali0 are usable by ark BEFORE the menu, stops the early udevd BEFORE `done`; the wrapper limit is 30 s (no timeout 120), recovery.sh runs outside it, a left-over udevd is stopped; failed menu start dumps to /roms/r36-debug/fastinit-N.txt', ok13, str((i_ud, i_mod, i_trig, i_wait, i_sup, i_stop, i_done)))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))

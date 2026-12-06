@@ -1,9 +1,16 @@
 #!/bin/sh
 # /sbin/r36-fastinit: the kernel's first program (kernel command line init=/sbin/r36-fastinit, no initrd).
-# It runs the real work (r36-fastinit-main: mounts, recovery check, menu start) as a child under a time limit and then ALWAYS
+# It runs the real work (r36-fastinit-main: mounts, recovery check, early udev, menu start) as a child under a time limit and then ALWAYS
 # becomes systemd (exec), so systemd stays PID 1. Whatever the child does (fails, has a syntax error, hangs, is killed) systemd still boots:
-# this file is only three commands, so there is nothing in it that can fail before the exec.
-timeout 120 /bin/sh /usr/local/sbin/r36-fastinit-main "$@"
+# every line below only runs a child, so nothing here can fail before the exec.
+# Limits: 30 s for the bounded steps (a hang costs at most that, then systemd starts the old path). A /boot/recovery.sh is NOT inside that limit: main only notes it
+# (recovery-todo) and stops, this file runs the stage `recovery` (its own `timeout 90`), then main runs again for the rest, again under 30 s.
+# An early udevd that main left behind (main killed by the limit) is stopped here, before systemd starts its own systemd-udevd.service.
+M=/usr/local/sbin/r36-fastinit-main
+D=/run/r36-fastinit
+timeout 30 /bin/sh $M "$@"
+[ -e $D/recovery-todo ] && { R36_FI_STAGE=recovery /bin/sh $M; timeout 30 /bin/sh $M "$@"; }
+[ -e $D/udevd.pid ] && R36_FI_STAGE=stopudev timeout 10 /bin/sh $M
 exec /usr/lib/systemd/systemd "$@"
 exec /usr/sbin/init "$@"
 exec /bin/sh

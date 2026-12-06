@@ -43,7 +43,7 @@ def ent(name, data, mode, ino):
     h = b'070701' + b''.join(b'%08X' % v for v in (ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(nm), 0))
     s = h + nm; s += b'\0' * (pad(len(s)) - len(s)); s += data; s += b'\0' * (pad(len(s)) - len(s)); return s
 
-def test_initrd(src, dst):
+def test_initrd(src, dst, extra=()):
     cpio = decode(src); es, tp = cpio_entries(cpio)
     tf = tarfile.open(os.path.join(VT, 'modtar.img')); names = {m.name.lstrip('./'): m for m in tf.getmembers()}
     kv = sorted({n.split('/')[0] for n in names if n.endswith('modules.dep')})[0] if any(n.endswith('modules.dep') for n in names) else None
@@ -56,7 +56,7 @@ def test_initrd(src, dst):
     def add(k):
         for d in dep[k]: add(d)
         if k not in need: need.append(k)
-    for m in ('virtio_pci', 'virtio_blk', 'btrfs', 'vfat', 'nls_cp437', 'nls_iso8859_1', 'nls_utf8', 'nls_ascii'):
+    for m in ('virtio_pci', 'virtio_blk', 'btrfs', 'vfat', 'nls_cp437', 'nls_iso8859_1', 'nls_utf8', 'nls_ascii') + tuple(extra):
         if m in byname: add(byname[m])
         else: print('builtin or missing:', m)
     out = bytearray(); ino = 900000

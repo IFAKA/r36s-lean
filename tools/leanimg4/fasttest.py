@@ -16,12 +16,16 @@ import json, os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import vmrun, initrdtest as I
 VT, VMDIR, P1, P1SZ, P2, P2SZ = I.VT, I.VMDIR, I.P1, I.P1SZ, I.P2, I.P2SZ
+DEVS = os.environ.get('FT_DEVS') == '1'   # test devices: virtio keyboard (an input node) and virtio-gpu (a /dev/dri/card0) so the menu's device permissions can be checked
+DEVMODS = ('evdev', 'virtio_input', 'virtio_gpu')
 ENV = dict(os.environ, MTOOLS_SKIP_CHECK='1')
 STUB = r'''#!/bin/bash
 n=$(cat /tmp/stub.n 2>/dev/null || echo 0); n=$((n + 1)); echo $n > /tmp/stub.n
 up=$(cut -d' ' -f1 /proc/uptime); sdb=$([ -d /run/systemd/system ] && echo yes || echo no)
 s0=$(date +%s%N); sudo true; s1=$(date +%s%N)
 echo "run=$n uptime=$up user=$(id -un) pid1=$(cat /proc/1/comm) systemd_up_before_sudo=$sdb systemd_up_after=$([ -d /run/systemd/system ] && echo yes || echo no) sudo_ms=$(( (s1 - s0) / 1000000 )) cg=$(cat /proc/self/cgroup)" >> /tmp/stub.log
+perm=""; for f in /dev/input/event* /dev/dri/card* /dev/dma_heap/* /dev/mali0; do [ -e "$f" ] || continue; r=-; w=-; [ -r "$f" ] && r=r; [ -w "$f" ] && w=w; perm="$perm $f:$(stat -c %a:%U:%G "$f"):as_ark=$r$w"; done
+echo "perm$perm" >> /tmp/stub.perm
 echo video=ok >> "${R36_LOG:-/tmp/r36menu.log}"
 trap 'exit 143' TERM
 sleep 100000 & wait
@@ -35,6 +39,8 @@ c MARK-START scenario=${scen:-flags}
 c pid1=$(cat /proc/1/comm) exe=$(readlink /proc/1/exe)
 c system-running=$(systemctl is-system-running)
 while read -r l; do c "stublog $l"; done < /tmp/stub.log
+c "perm-at-menu-start: $(cat /tmp/stub.perm 2>&1 | head -1)"
+c "udevadm-info: $(udevadm info -q property -n /dev/input/event0 2>&1 | grep -c .) properties; udevd-unit=$(systemctl is-active systemd-udevd) trigger=$(systemctl show systemd-udev-trigger -p Result --value) udevd-result=$(systemctl show systemd-udevd -p Result --value)"
 c fastinit-state=$(ls /run/r36-fastinit 2>&1 | tr '\n' ' ')
 c boot-ran-recovery=$([ -e /boot/recovery.ran ] && echo yes || echo no)
 c es-active=$(systemctl is-active emulationstation) es-mainpid=$(systemctl show emulationstation -p MainPID --value) es-cgroup=$(systemctl show emulationstation -p ControlGroup --value)
@@ -92,6 +98,12 @@ def prep(img, name, variant='ok'):
     if variant != 'ok':
         if variant == 'delay':   # the real wrapper plus a 6 s sleep before the exec of systemd: the menu supervisor and the stub (sudo) run with no systemd for 6 s
             job += "sed -i 's#^exec /usr/lib/systemd/systemd#sleep 6; exec /usr/lib/systemd/systemd#' /r/usr/sbin/r36-fastinit; grep -c '^sleep 6' /r/usr/sbin/r36-fastinit\n"
+        elif variant == 'udevkill':   # the real main killed right after the early udevd started: r36-fastinit must stop that udevd before systemd starts systemd-udevd.service
+            job += "sed -i 's#^.*udevadm trigger --action=add.*$#kill -9 $$#' /r/usr/local/sbin/r36-fastinit-main; grep -c '^kill -9' /r/usr/local/sbin/r36-fastinit-main\n"
+        elif variant == 'fulltrig':   # cost comparison: the early trigger for ALL devices instead of the five subsystems
+            job += "sed -i 's# -s drm -s input -s misc -s dma_heap -s graphics##' /r/usr/local/sbin/r36-fastinit-main; grep -c 'trigger --action=add --type=devices >>' /r/usr/local/sbin/r36-fastinit-main\n"
+        elif variant == 'novideo':   # a menu that never logs video=: the debug dump (R36_DEBUG_WAIT) must appear on /roms
+            job += "sed -i '/^echo video=ok/d' /r/usr/local/bin/r36-stubmenu; grep -c video /r/usr/local/bin/r36-stubmenu\n"
         elif VARIANTS[variant] is None: job += 'rm -f /r/usr/local/sbin/r36-fastinit-main\n'
         else:
             job += 'wget -q -O /r/usr/local/sbin/r36-fastinit-main $H/mainv && chmod 755 /r/usr/local/sbin/r36-fastinit-main\n'
@@ -112,7 +124,7 @@ def run(img, name, label, scen='flags', recovery=False, timeout=300):
     scr = os.path.join(VT, 'scratch-%s.img' % name)
     bridge_src = os.path.join(VT, label + '.src')
     open(bridge_src, 'wb').write(subprocess.run(['mtype', '-i', '%s@@%d' % (img, P1), '::initrd'], capture_output=True, env=ENV, check=True).stdout)
-    ti = os.path.join(VT, label + '.initrd.gz'); I.test_initrd(bridge_src, ti)
+    ti = os.path.join(VT, label + '.initrd.gz'); I.test_initrd(bridge_src, ti, DEVMODS if DEVS else ())
     bootraw = os.path.join(VT, label + '-boot.raw')
     with open(img, 'rb') as a_, open(bootraw, 'wb') as b_: a_.seek(P1); b_.write(a_.read(P1SZ))
     if recovery:
@@ -126,10 +138,10 @@ def run(img, name, label, scen='flags', recovery=False, timeout=300):
     subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'raw', '-b', bk, ov], check=True)
     new = name.startswith('new') or name.startswith('fast')
     app = ('console=ttyAMA0 root=/dev/vda rootfstype=btrfs rootwait rw loglevel=7 printk.time=1 panic=-1 net.ifnames=0 systemd.log_level=info systemd.log_target=kmsg r36test=%s ' % scen)
-    if new: app += 'init=/sbin/r36-fastinit R36_BOOTDEV=/dev/vdb R36_MENU=/usr/local/bin/r36-stubmenu R36_DEVWAIT=0 R36_WATCH=0 R36_BUTTONMON=/nonexistent'
+    if new: app += 'init=/sbin/r36-fastinit R36_BOOTDEV=/dev/vdb R36_MENU=/usr/local/bin/r36-stubmenu R36_DEVWAIT=0 R36_WATCH=0 R36_BUTTONMON=/nonexistent ' + ('R36_PADMATCH=%s R36_NEEDMALI=0 ' % os.environ.get('FT_PAD', 'virtio') if DEVS else 'R36_PERMWAIT=0 ') + os.environ.get('FT_EXTRA', '')
     cmd = ['qemu-system-aarch64', '-M', 'virt', '-accel', 'hvf', '-cpu', 'host', '-m', '2048', '-smp', '4', '-kernel', os.path.join(VMDIR, 'vmlinuz-virt'), '-initrd', ti, '-append', app,
            '-nographic', '-no-reboot', '-drive', 'file=%s,format=qcow2,if=virtio,cache=unsafe' % ov, '-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % bootraw,
-           '-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % roms, '-netdev', 'user,id=n0', '-device', 'virtio-net-device,netdev=n0']
+           '-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % roms, '-netdev', 'user,id=n0', '-device', 'virtio-net-device,netdev=n0'] + (['-device', 'virtio-keyboard-pci', '-device', 'virtio-gpu-pci', '-display', 'none'] if DEVS else [])
     log = os.path.join(VT, label + '.log')
     with open(log, 'wb') as lf:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT)
