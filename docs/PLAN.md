@@ -1,0 +1,32 @@
+# Plan: from "works on my console" to "an OS others can use" (written 2026-12-06)
+
+Goal: r36s-lean boots and plays well on many genuine R36S boards, with the best boot time, free RAM and USB link of any R36S system.
+Decisive number: boards that boot to the menu with sound and no hiss. Now 1 (Y3506 2601). Target 4+ panels.
+
+## Research (each claim needs 2 sources or a local test)
+| Topic | Finding | Source |
+|---|---|---|
+| Panel choice | Community ArkOS: hold R1 + a button at power-on picks panel 0-4 (the boot script loads a different dtb). ArkOS4Clone: offline selector copies boot.ini + dtb. ROCKNIX: a panel overlay copied to `overlays/mipi-panel.dtbo` | r36s.org troubleshooting guide, r36sultra.com panel guide (via search), lead only: ArkOS4Clone repo not read |
+| Speaker hiss | Kernel 7 writes rk817 class-D regs 0x41=0x4c, 0x40=0x65, 0x38=0x20; 4.4 wrote 0xf7 / 0xa5 / 0x10 and DAC vol 1. Anti-pop regs 0x3d, 0x3e, 0x41 fix headphone hiss on another board. Cause on our board not proven | arkos4clone issue 539, aranorde audio-fix repo, our README |
+| Suspend | ROCKNIX PRs 3220 / 3303 / 3304 / 3305 (dwc2 resume crash, SD rail, rk817 gauge). On a real R36S V30 sleep failed because the SD card-detect IRQ fired; keeping the SD rail on fixed it (3 of 3 suspends) | ROCKNIX/distribution PR 3220, gizlet/os PR 16 |
+| Updates | ROCKNIX has OTA; dArkOSen turned OTA off. We have a faster path: `r36sync` over the USB link | README, ROCKNIX docs |
+
+## Steps (each has a check). Order = dependency.
+| # | Step | Check | Status |
+|---|---|---|---|
+| 1 | Speaker hiss: dump rk817 regs on console while a sound plays, then set 4.4 values one at a time with `i2cset` | A/B recording on the Mac (`beepmic`): noise floor in dB, before vs after | open |
+| 2 | Blank-card flash (p3 missing) | Flash a blank 16 GB card in the reader, boot it in the VM and `verify.py` PASS | open |
+| 3 | Panel picker: power-on key chooses dtb from `dtb/<panel>/` on BOOT; default keeps 2601 | boot.ini test in `bootsim.py`; real second panel NOT CHECKED (need a second board or the owner's other dtbs) | open |
+| 4 | Check the basics now marked NOT CHECKED: battery %, shutdown, Wi-Fi stick power | One console run, one copy command, logs on disk | open |
+| 5 | Suspend/resume: read PRs 3303-3305, port the SD rail + dwc2 fixes to our kernel 7.1.2 | `echo mem > /sys/power/state` 10 times, `suspend_stats` fail 0, USB link back after resume | open |
+| 6 | Hotkeys that match dArkOSen: SELECT+R Bluetooth, FN menu, SELECT+START quit | Press test on console, log of key events | open |
+| 7 | Menu settings screen (brightness, volume, USB link, Wi-Fi) | Screenshot in the Mac simulator, then one device run | open |
+| 8 | Update path: `r36sync update` pushes a new payload over USB | Unchanged update sends < 1 KB; rollback works | open |
+| 9 | Bluetooth controller and audio (shared-antenna fix needs a Wi-Fi/BT stick) | NOT CHECKED: needs a stick the owner has | open |
+| 10 | RetroAchievements login in the menu | Login works in the simulator against retroachievements.org | open |
+
+## Order of work
+1 and 2 first (they block every user), then 3 and 4 in one device run, then 5. Steps 6-10 only after the first four pass.
+
+## Only real use can close
+Steps 3 (second panel), 4, 5 (real sleep), 9 (stick).
