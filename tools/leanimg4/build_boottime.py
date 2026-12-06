@@ -7,9 +7,12 @@ with the three boot-time cuts applied:
 Same btrfs edit path as build4.py (Alpine VM job, vmrun). The base image is never changed. Needs manifest2.json.gz and rga/ next to the output (copied from the base dir).
 Usage: build_boottime.py [--base IMG] [--name NAME] [--trace]
        build_boottime.py --usbdev --name usbdev [--ssh-key PUBKEY] [--base IMG]
+       build_boottime.py --usbdev --diag --name usbdev2 --base out/leanimg4/leanimg4-roms2.img   (the USB diagnostic image, see --diag)
   --usbdev: the OPTION image "console over the OTG USB-C cable" (default base out/leanimg4/leanimg4-fast4.img, the production image is not touched; the boot-time block is NOT run again).
     Adds payload/r36-usbdev + r36-usbdev.service (enabled), r36-usbdev-sshd.service (sshd on 10.55.0.1 only), r36-usbdev-dhcp.service (dnsmasq DHCP on usb0 only), an NM unmanaged-devices file for usb0,
     the flag file r36-usbdev on BOOT, and a dtb with u2phy_otg okay (tools/kernel7/mkdtb7.py --otg-phy, built here). --ssh-key PATH installs that public key as /home/ark/.ssh/authorized_keys (600, uid 1000).
+  --diag (with --usbdev, name usbdev2): usbdev + the USB diagnostics: payload/r36-fastinit-tr (USB snapshots at the 25/60/120 s dumps and from r36-usbdev) and payload/r36-usbdev (retry on a cable event) installed, the trace marker
+    r36-fastinit-trace on BOOT, and a SPARE dtb rk3326-y3506-peri.dtb on BOOT (usb20_otg dr_mode peripheral, mkdtb7.py --otg-peripheral; NOT loaded: the owner may copy it over rk3326-y3506.dtb for a second try without a flash).
   --trace: the DIAGNOSTIC image (use --name trace): the empty marker file r36-fastinit-trace on BOOT turns on payload/r36-fastinit-tr (lines on the screen, in dmesg and in /boot/fastinit-trace.txt).
   Production builds (no --trace) have the helper file but NO marker, so nothing is written to BOOT and the screen stays as before."""
 import argparse, hashlib, os, shutil, subprocess, sys
@@ -58,6 +61,7 @@ if wget -q -O /tmp/ak $H/x/authorized_keys; then
 fi
 printf 'variant: usbdev (r36-usbdev: console over the OTG USB-C cable, NCM 10.55.0.1/24, sshd on that link only; active only when BOOT has the file r36-usbdev)\n' >> /m/etc/r36-build-id
 ls -l /m/etc/systemd/system/multi-user.target.wants/r36-usbdev.service /m/usr/local/sbin/r36-usbdev
+if wget -q -O /tmp/ubtr $H/x/r36-fastinit-tr; then cat /tmp/ubtr > /m/usr/local/sbin/r36-fastinit-tr && chmod 755 /m/usr/local/sbin/r36-fastinit-tr && chown 0:0 /m/usr/local/sbin/r36-fastinit-tr && echo USBDEV-DIAG-TR-OK; fi
 echo USBDEV-OK
 sync; btrfs filesystem sync /m; umount /m
 btrfs check --readonly /dev/vda 2>&1 | tail -3
@@ -76,22 +80,26 @@ def build_usbdev(a):
         assert key.startswith((b'ssh-', b'ecdsa-', b'sk-')) and b'PRIVATE' not in key and key.count(b'\n') == 1, 'not a one-line public key'
     # the dtb: production recipe + --otg-phy (inputs outside this repo: the ROCKNIX r36s dtb and the stock 4.4 dtb; the same files reproduce the production dtb byte for byte)
     dd = os.path.join(OUT, 'usbdev'); os.makedirs(dd, exist_ok=True); dtb = os.path.join(dd, 'rk3326-y3506.dtb')
+    peri = os.path.join(dd, 'rk3326-y3506-peri.dtb')
     rk = '/Users/faka/code/.lanes/r36s/kernel7/out/kernel7/stage/r36s.dtb'
     stock = '/Users/faka/code/mine/hardware/r36s/r36s/bo2-port/backup/BOOT_files/rk3326-r35s-linux.dtb'
     subprocess.run(['python3', '-I', os.path.join(REPO, 'tools/kernel7/mkdtb7.py'), '--otg-phy', rk, stock, dtb], check=True, stdout=subprocess.DEVNULL)
+    if a.diag: subprocess.run(['python3', '-I', os.path.join(REPO, 'tools/kernel7/mkdtb7.py'), '--otg-phy', '--otg-peripheral', rk, stock, peri], check=True, stdout=subprocess.DEVNULL)
     if os.path.exists(tmp): os.remove(tmp)
     subprocess.run(['cp', '-c', base, tmp], check=True)
     logf = os.path.join(OUT, 'vm-%s.log' % a.name)
     rd_ = lambda n: open(os.path.join(HERE, 'payload', n), 'rb').read()
     routes = {'/x/' + n: (lambda n=n: (lambda w: w.write(rd_(n))))() for n in USBFILES}
     if key: routes['/x/authorized_keys'] = lambda w: w.write(key)
+    if a.diag: routes['/x/r36-fastinit-tr'] = lambda w: w.write(rd_('r36-fastinit-tr'))
     rc = vmrun.run_job(os.path.join(OUT, 'vm'), PRE + USBJOB, disks=[(tmp, P2, WIN)], routes=routes, mem_mb=2048, cpus=4, log=logf, timeout=900)
     txt = open(logf, 'rb').read().decode(errors='replace'); print('VM rc', rc, logf)
-    assert 'JOB-OK' in txt and 'USBDEV-OK' in txt and txt.count('USBDEV-FILE') == 4 and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt and (not key or 'AUTHKEYS-OK' in txt), 'VM job failed: ' + logf
+    assert 'JOB-OK' in txt and 'USBDEV-OK' in txt and txt.count('USBDEV-FILE') == 4 and (not a.diag or 'USBDEV-DIAG-TR-OK' in txt) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt and (not key or 'AUTHKEYS-OK' in txt), 'VM job failed: ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(base)
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
     flag = os.path.join(dd, 'r36-usbdev.flag'); open(flag, 'wb').close()   # empty file = NCM
-    for src, dst in ((dtb, '::rk3326-y3506.dtb'), (flag, '::r36-usbdev')):
+    mk = os.path.join(dd, 'r36-fastinit-trace.marker'); open(mk, 'wb').close()
+    for src, dst in ((dtb, '::rk3326-y3506.dtb'), (flag, '::r36-usbdev')) + (((mk, '::r36-fastinit-trace'), (peri, '::rk3326-y3506-peri.dtb')) if a.diag else ()):
         subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (tmp, P1), src, dst], check=True, env=env)
     os.replace(tmp, img)
     h = hashlib.sha256()
@@ -101,7 +109,7 @@ def build_usbdev(a):
     print('IMAGE', img, os.path.getsize(img), 'sha256', h.hexdigest(), 'ssh-key', 'installed' if key else 'none')
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--trace', action='store_true', help='add the marker file r36-fastinit-trace on BOOT (diagnostic image)'); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (production: --base out/leanimg4/leanimg4-initrd.img --name fast4; boot.ini and extlinux.conf load the no-udev initrd AND carry init=/sbin/r36-fastinit)'); ap.add_argument('--usbdev', action='store_true', help='option image: console over the OTG USB-C cable'); ap.add_argument('--ssh-key', help='public key file to install for user ark (--usbdev)'); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('--base', default=DEFAULT_BASE); ap.add_argument('--trace', action='store_true', help='add the marker file r36-fastinit-trace on BOOT (diagnostic image)'); ap.add_argument('--name', default='boottime', help='output is out/leanimg4/leanimg4-NAME.img (production: --base out/leanimg4/leanimg4-initrd.img --name fast4; boot.ini and extlinux.conf load the no-udev initrd AND carry init=/sbin/r36-fastinit)'); ap.add_argument('--usbdev', action='store_true', help='option image: console over the OTG USB-C cable'); ap.add_argument('--diag', action='store_true', help='with --usbdev: USB diagnostics (usbdev2)'); ap.add_argument('--ssh-key', help='public key file to install for user ark (--usbdev)'); a = ap.parse_args()
     if a.usbdev: return build_usbdev(a)
     img = os.path.join(OUT, 'leanimg4-%s.img' % a.name); tmp = img + '.part'
     os.makedirs(OUT, exist_ok=True)

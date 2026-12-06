@@ -42,6 +42,47 @@ def unit():
         # 6 no usb_gadget in configfs
         shutil.rmtree(t + '/cfs/usb_gadget'); r = run({'R36_USBDEV_FLAG': t + '/flag'})
         good &= ok('U6 no usb_gadget in configfs: exit 0, says so', r.returncode == 0 and 'no configfs usb_gadget' in r.stdout)
+        # usbdev2: retry loop. Fake dmesg: every try_role calls it twice (before, after); it prints min(calls/2, K) lines "Couldn't set device mode", so the first K tries fail.
+        os.makedirs(t + '/cfs/usb_gadget'); open(t + '/flag', 'w').write('')
+        fd = t + '/fakedmesg'
+        open(fd, 'w').write('#!/bin/sh\nc=%s/calls; n=$(cat $c 2>/dev/null || echo 0); n=$((n+1)); echo $n > $c\nk=$(cat %s/K); m=$((n/2)); [ $m -gt $k ] && m=$k\ni=0; while [ $i -lt $m ]; do echo "[1.0] dwc2 ff300000.usb: dwc2_wait_for_mode: Couldn\'t set device mode"; i=$((i+1)); done\n' % (t, t))
+        os.chmod(fd, 0o755)
+        trlog = t + '/tr.log'; ftr = t + '/faketr'
+        open(ftr, 'w').write('#!/bin/sh\necho "$@" >> %s\n' % trlog)
+        pint = t + '/interrupts'
+        def ev(extra=None):
+            e = {'R36_USBDEV_FLAG': t + '/flag', 'R36_DMESG': fd, 'R36_USBDEV_TR': ftr, 'R36_PROC_INTERRUPTS': pint, 'R36_RETRY_MAX': '20'}
+            e.update(extra or {}); return e
+        def reset(k):
+            for f in ('calls',): 
+                if os.path.exists(t + '/' + f): os.remove(t + '/' + f)
+            open(t + '/K', 'w').write(str(k)); open(pint, 'w').write(' 19:  5  0  0  0  GIC  rockchip_usb2phy\n 20:  1  0  0  0  GIC  rockchip_usb2phy_bvalid\n')
+            shutil.rmtree(g, ignore_errors=True); open(t + '/role/a/role', 'w').write('host\n')
+            if os.path.exists(trlog): os.remove(trlog)
+        # 7 every try fails (K=99), cable event at ~2 s: retry loop sees the irq change, cycles the role (host, device) and ends bounded
+        reset(99)
+        import threading
+        threading.Timer(4.0, lambda: open(pint, 'w').write(' 19:  5  0  0  0  GIC  rockchip_usb2phy\n 20:  2  0  0  0  GIC  rockchip_usb2phy_bvalid\n')).start()
+        t0 = time.time(); r = run(ev()); dt = time.time() - t0
+        good &= ok('U7 role fails always, cable event at ~2 s: 1st + legacy + cycle tries, loop logs the irq change and retries once more, loop ends bounded (%.1f s <= 15 s), exit 0, gadget still bound' % dt,
+                   r.returncode == 0 and r.stdout.count('a new ') >= 4 and 'role result: FAILED' in r.stdout and 'usb2phy interrupt change' in r.stdout and 'retry after the cable event: role host written' in r.stdout and 'retry loop ended' in r.stdout
+                   and dt < 15 and os.path.exists(g + '/UDC') and open(g + '/UDC').read().strip() == 'fake.udc', r.stdout.strip()[-200:])
+        tl = open(trlog).read() if os.path.exists(trlog) else ''
+        good &= ok('U8 snapshots requested at the steps (start, after role, after bind, irq change, retry, loop end)', all(x in tl for x in ('usbsnap r36-usbdev start', 'after the role switch', 'after the UDC bind', 'irq change', 'retry loop ended')), tl.replace('\n', ' | ')[:200])
+        # 9 first try fails, second (legacy) works (K=1): no loop, no waiting
+        reset(1); t0 = time.time(); r = run(ev()); dt = time.time() - t0
+        good &= ok('U9 only the 1st try fails: legacy retry after 1 s works, role result ok, no retry loop (%.1f s)' % dt, r.returncode == 0 and 'role result: ok' in r.stdout and 'retry loop' not in r.stdout and dt < 4, r.stdout.strip()[-160:])
+        # 10 first try works (K=0): no sleep, no loop
+        reset(0); t0 = time.time(); r = run(ev()); dt = time.time() - t0
+        good &= ok('U10 role works at once: no delay, no retry loop (%.1f s)' % dt, r.returncode == 0 and 'role result: ok' in r.stdout and 'retry loop' not in r.stdout and dt < 1.5 and open(t + '/role/a/role').read().strip() == 'device')
+        # 11 role never works, no cable event: loop ends after RETRY_MAX*0.5 s (bounded, no hang)
+        reset(99); t0 = time.time(); r = run(ev({'R36_RETRY_MAX': '8'})); dt = time.time() - t0
+        good &= ok('U11 role never works, no cable: retry loop ends after 4 s (%.1f s), exit 0' % dt, r.returncode == 0 and 'retry loop ended' in r.stdout and 'interrupt change' not in r.stdout and 3.5 < dt < 9)
+        # 12 success after the cable event: K=3 -> 1st, legacy, cycle fail; the retry after the event works and the loop ends early
+        reset(3)
+        threading.Timer(4.0, lambda: open(pint, 'w').write(' 19:  5  0  0  0  GIC  rockchip_usb2phy\n 20:  2  0  0  0  GIC  rockchip_usb2phy_bvalid\n')).start()
+        t0 = time.time(); r = run(ev({'R36_RETRY_MAX': '60'})); dt = time.time() - t0
+        good &= ok('U12 fails 3 times, works on the retry after the cable event: "retry ok", loop ends early (%.1f s < 10), role device' % dt, r.returncode == 0 and 'retry ok' in r.stdout and 'retry loop ended' not in r.stdout and dt < 10 and open(t + '/role/a/role').read().strip() == 'device', r.stdout.strip()[-200:])
     return good
 
 def ab(n=3):
@@ -69,10 +110,28 @@ def ab(n=3):
     say('times flag %s median %.3f ; noflag %s median %.3f ; diff %.3f s' % (times['flag'], mf, times['noflag'], mn, mf - mn))
     return ok('A1 boot time to the menu with the flag within 0.5 s of without it (the unit runs After=basic.target, Nice=10)', abs(mf - mn) < 0.5)
 
+def vm2():
+    # usbdev2 image in the VM (no UDC, no OTG port there): the 25/60/120 s dumps run, each with the USB snapshot; r36-usbdev says "no UDC" and exits; BOOT stays a valid FAT
+    os.environ['FT_HOLD'] = '135'
+    import fasttest as F
+    def bf(label):
+        r = subprocess.run(['mtype', '-i', os.path.join(F.VT, label + '-boot.raw'), '::fastinit-trace.txt'], capture_output=True, env=F.ENV)
+        return r.stdout.decode(errors='replace') if r.returncode == 0 else None
+    img = os.path.join(OUT, 'leanimg4-usbdev2.img')
+    F.prep(img, 'fastud2-hold'); r = F.run(img, 'fastud2-hold', 'fastud2-hold', 'hold', timeout=420); t = bf('fastud2-hold') or ''
+    good = ok('V1 trace file has the 25, 60 and 120 s dumps', all(('=== dump at %d s' % n) in t for n in (25, 60, 120)))
+    good &= ok('V2 each dump has a USB snapshot with its sections (3 snapshots)', t.count("=== usb snapshot 'dump") == 3 and all(x in t for x in ('-- /proc/interrupts', '-- udc', '-- usb_role', '-- GRF usb2phy registers', '-- regulators', '-- usb0', '-- clk')), str(t.count("=== usb snapshot")))
+    good &= ok('V3 r36-usbdev ran and found no UDC (VM has none) without a retry loop', 'no UDC' in t or 'no configfs usb_gadget' in t, str([l for l in t.split(chr(10)) if 'r36-usbdev:' in l][:3]))
+    fs = subprocess.run(['fsck_msdos', '-n', os.path.join(F.VT, 'fastud2-hold-boot.raw')], capture_output=True)
+    good &= ok('V4 fsck_msdos -n on BOOT after the run rc=0', fs.returncode == 0, (fs.stdout + fs.stderr).decode(errors='replace')[:120].replace(chr(10), ' | '))
+    i = t.find("=== usb snapshot 'dump 25"); say('--- first snapshot as the console would write it (VM):'); say(t[i:i + 2500])
+    return good
+
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     g = True
     if sys.argv[1] == 'unit': g = unit()
+    elif sys.argv[1] == 'vm2': g = vm2()
     elif sys.argv[1] == 'ab': g = ab(int(sys.argv[2]) if len(sys.argv) > 2 else 3)
     open(os.path.join(OUT, 'usbdevtest-%s.txt' % sys.argv[1]), 'w').write('\n'.join(res) + '\n')
     sys.exit(0 if g else 1)

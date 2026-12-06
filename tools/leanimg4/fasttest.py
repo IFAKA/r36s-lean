@@ -80,6 +80,7 @@ c ACTION touch es-shutdown, TERM the menu
 runuser -u ark -- touch /tmp/es-shutdown; pkill -TERM -f r36-stubmenu
 sleep 25; c SHUTDOWN-NOT-DONE; c "frontend log: $(tail -6 /tmp/r36-frontend.log | tr '\n' '|')"; c "procs: $(ps -eo pid,user,comm | grep -E 'frontend|stub|sudo|systemctl' | tr '\n' '|')"; systemctl poweroff --force --force
 '''
+CHECK = CHECK.replace('sleep 75; c HOLD-END', 'sleep %s; c HOLD-END' % os.environ.get('FT_HOLD', '75'))   # FT_HOLD: seconds the `hold` scenario stays up (usbdev2 needs 130 for the 120 s dump)
 UNIT = b'[Unit]\nDescription=fasttest checker\nAfter=basic.target\n[Service]\nType=simple\nExecStart=/usr/local/bin/r36-itest.sh\nStandardOutput=journal+console\n[Install]\nWantedBy=multi-user.target\n'
 DROPIN = b'[Service]\nEnvironment=R36_MENU=/usr/local/bin/r36-stubmenu R36_DEVWAIT=0 R36_WATCH=0 R36_BUTTONMON=/nonexistent\n'
 VARIANTS = {'crash': b'#!/bin/sh\nmount -t proc proc /proc 2>/dev/null\necho "r36-fastinit-main TEST: killing myself midway" > /dev/kmsg\nkill -9 $$\n',

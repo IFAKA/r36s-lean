@@ -7,7 +7,10 @@
 # What it does: role of the OTG controller = device, configfs gadget `r36` with ONE network function (usb0 on the console, 10.55.0.1/24), UDC bound, then starts
 #   r36-usbdev-sshd.service (sshd on 10.55.0.1 only) and r36-usbdev-dhcp.service (dnsmasq DHCP on usb0 only: offers 10.55.0.2, no DNS, no router).
 # No USB serial (ACM) on purpose: the 7.1.2 kernel has CONFIG_USB_CONFIGFS_ACM, _SERIAL and FunctionFS off (config read from the Image), so there is no tty on the cable.
-# Test overrides (VM): R36_USBDEV_FLAG (flag file path, skips BOOT), R36_BOOTDEV, R36_CFS (configfs mount), R36_UDC_DIR, R36_ROLE_DIR, R36_NO_NET=1 (no ip/systemctl).
+# usbdev2 (diagnostic): every step is logged with its uptime and a USB state snapshot (r36-fastinit-tr usbsnap: interrupts, udc, role, GRF phy registers, dwc2 debugfs, regulators, usb0) goes to
+#   /boot/fastinit-trace.txt when BOOT has the marker file r36-fastinit-trace. If the role switch to device fails (dmesg: "Couldn't set device mode"), the script retries (host, then device again; writing
+#   `device` twice is a no-op for dwc2 once the B-session override is set, drd.c:143) and then polls the usb2phy interrupt counters every 0.5 s for up to 120 s: a change (cable plugged) -> snapshot, 1.5 s wait, retry.
+# Test overrides (VM): R36_USBDEV_FLAG (flag file path, skips BOOT), R36_BOOTDEV, R36_CFS (configfs mount), R36_UDC_DIR, R36_ROLE_DIR, R36_NO_NET=1 (no ip/systemctl), R36_USBDEV_TR (trace helper), R36_DMESG (dmesg command), R36_PROC_INTERRUPTS, R36_RETRY_MAX (poll steps of 0.5 s, default 240).
 # Never writes a password, key or hash anywhere; the log (/run/r36-usbdev.log, tmpfs) has only steps.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -16,11 +19,37 @@ CFS=${R36_CFS:-/sys/kernel/config}
 UDC_DIR=${R36_UDC_DIR:-/sys/class/udc}
 ROLE_DIR=${R36_ROLE_DIR:-/sys/class/usb_role}
 LOG=/run/r36-usbdev.log
+TR=${R36_USBDEV_TR:-/usr/local/sbin/r36-fastinit-tr}
+DMESG=${R36_DMESG:-dmesg}
+PINT=${R36_PROC_INTERRUPTS:-/proc/interrupts}
+RETRY_MAX=${R36_RETRY_MAX:-240}
 G=$CFS/usb_gadget/r36
 IPADDR=10.55.0.1/24
 DEVMAC=02:72:36:00:00:01
 HOSTMAC=02:72:36:00:00:02
 log() { read -r up _ < /proc/uptime 2>/dev/null; echo "r36-usbdev: $* (uptime ${up:-?} s)" >> $LOG 2>/dev/null; echo "r36-usbdev: $*"; }
+
+snap() { [ -r "$TR" ] && sh "$TR" usbsnap "$1" >/dev/null 2>&1; }   # writes only when BOOT has the marker r36-fastinit-trace
+irqsig() { grep -E 'usb2phy' "$PINT" 2>/dev/null; }
+modefails() { $DMESG 2>/dev/null | grep -c "Couldn't set device mode"; }
+# write `device` to every role file; 0 = ok (write succeeded and no new "Couldn't set device mode" in dmesg)
+try_role() {
+  b=$(modefails); bad=0
+  for f in "$ROLE_DIR"/*/role; do
+    [ -e "$f" ] || continue
+    echo device > "$f" 2>/dev/null || bad=1
+    log "$1: wrote device, role now $(cat "$f" 2>/dev/null) ($f), write rc=$bad"
+  done
+  a=$(modefails)
+  [ "${a:-0}" -gt "${b:-0}" ] && { log "$1: dmesg shows a new 'Couldn't set device mode'"; bad=1; }
+  return $bad
+}
+# host first, then device: dwc2_drd_role_sw_set forces the mode only when the B-session override changes (drd.c:143,159)
+cycle_role() {
+  for f in "$ROLE_DIR"/*/role; do [ -e "$f" ] && echo host > "$f" 2>/dev/null; done
+  log "$1: role host written"; sleep 0.3
+  try_role "$1"
+}
 
 teardown() {
   [ "${R36_NO_NET:-0}" = 1 ] || systemctl stop r36-usbdev-sshd.service r36-usbdev-dhcp.service >/dev/null 2>&1
@@ -32,6 +61,27 @@ teardown() {
   log "gadget removed, role host"
 }
 [ "${1:-}" = stop ] && { teardown; exit 0; }
+
+# role failed: wait for a cable event (change of the usb2phy interrupt counters), then retry; at most RETRY_MAX x 0.5 s (120 s), the boot never waits for this (After=basic.target, no Before=)
+retry_loop() {
+  last=$(irqsig); n=0
+  log "retry loop: polling usb2phy interrupts every 0.5 s for up to $((RETRY_MAX / 2)) s"
+  while [ $n -lt $RETRY_MAX ]; do
+    sleep 0.5; n=$((n + 1))
+    now=$(irqsig)
+    if [ "$now" != "$last" ]; then
+      last=$now
+      log "usb2phy interrupt change (cable event?): $(echo "$now" | tr -s ' ' | tr '\n' '|' | cut -c1-240)"
+      snap "irq change, poll $n"
+      sleep 1.5   # the phy state machine (charger detection) needs about a second after bvalid (phy-rockchip-inno-usb2.c otg_sm_work)
+      if cycle_role "retry after the cable event"; then roleok=0; log "retry ok: role device without 'Couldn't set device mode'"; snap "retry ok"; return 0; fi
+      snap "retry failed, poll $n"
+      n=$((n + 4))   # the retry took about 2 s: the 120 s bound counts wall time
+    fi
+  done
+  log "retry loop ended: no working role switch in $((RETRY_MAX / 2)) s"
+  snap "retry loop ended"
+}
 
 # --- the flag
 flag=
@@ -66,10 +116,14 @@ done
 log "UDC $udc"
 
 # --- role: the OTG controller (dwc2, usb-role-switch) starts in host; this switches it to device (a Wi-Fi stick in the port stops working while this runs)
-for f in "$ROLE_DIR"/*/role; do
-  [ -e "$f" ] || continue
-  echo device > "$f" 2>/dev/null; log "role $(cat "$f" 2>/dev/null) ($f)"
-done
+snap "r36-usbdev start, before the role switch"
+roleok=1
+if try_role "role device 1st try"; then roleok=0; else
+  sleep 1; try_role "role device again after 1 s (legacy path)" && roleok=0
+  [ $roleok = 0 ] || { cycle_role "role host then device" && roleok=0; }
+fi
+log "role result: $([ $roleok = 0 ] && echo ok || echo FAILED, will retry on a cable event)"
+snap "after the role switch (roleok=$roleok)"
 
 # --- gadget (configfs wants this order; teardown() removes it in reverse)
 teardown >/dev/null 2>&1
@@ -82,7 +136,8 @@ echo $DEVMAC > "functions/$FN/dev_addr"; echo $HOSTMAC > "functions/$FN/host_add
 ln -s "$G/functions/$FN" configs/c.1/ || { log "cannot link function"; exit 0; }
 echo "$udc" > UDC 2>/dev/null || { log "cannot bind UDC $udc (dmesg has the reason)"; exit 0; }
 log "gadget bound to $udc"
-[ "${R36_NO_NET:-0}" = 1 ] && exit 0
+snap "after the UDC bind"
+[ "${R36_NO_NET:-0}" = 1 ] && { [ $roleok = 0 ] || retry_loop; exit 0; }
 
 # --- network: u_ether registers the netdev (usb0) when the function binds
 IF=$(cat "$G/functions/$FN/ifname" 2>/dev/null); IF=${IF:-usb0}
@@ -90,4 +145,6 @@ n=0; while [ ! -e /sys/class/net/$IF ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 
 [ -e /sys/class/net/$IF ] || { log "no network device $IF after 5 s"; exit 0; }
 ip addr flush dev $IF 2>/dev/null; ip addr add $IPADDR dev $IF && ip link set $IF up && log "$IF up, $IPADDR"
 systemctl start --no-block r36-usbdev-sshd.service r36-usbdev-dhcp.service
+snap "network up"
+[ $roleok = 0 ] || retry_loop
 exit 0
