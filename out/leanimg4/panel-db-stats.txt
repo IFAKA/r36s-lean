@@ -1,0 +1,3 @@
+source: BOOT partition of the original dArkOSen card (bo2-port/backup/stock_card_full.img), folder dtb/ (clone, r36s, soysauce), 2026-12-06
+dtb files 116 parsed 109 not parsed (no width-mm) 7 distinct panel descriptions (mkdtb7 panel_desc) 38
+parsed per family {'clone': 26, 'r36s': 62, 'soysauce': 21}
