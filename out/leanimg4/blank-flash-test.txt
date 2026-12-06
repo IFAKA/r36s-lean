@@ -1,0 +1,40 @@
+blank-card flash test 2026-12-06: 16 GiB raw file attached as disk6 (diskutil Protocol: Disk Image), image leanimg4-usbdev3.img
+card /dev/disk6: 33554432 sectors. New layout: p1 32768+204800, p2 237568+16777216 (8 GiB), p3 17014784+16539648 (exFAT EASYROMS)
+This ERASES the whole card, games included.
+Type ERASE to continue: wipe old tables (sectors 1-63, last 4 MiB, p3 start)
+format p3 as exFAT EASYROMS
+Partition offset : 17014784 sectors (8711569408 bytes)
+Bytes per sector : 512
+Bytes per cluster: 32768
+write the image
+card p1 32768+204800 p2 237568+16777216 | image p1 32768+204800 p2 237568+6451200
+
+This writes the loader, BOOT (p1) and the root filesystem (p2) of /dev/disk6. Games and saves on p3 stay.
+Lost: Wi-Fi settings and ES/RetroArch/PPSSPP settings in /home/ark on p2.
+Type YES to continue: write loader (sectors 64-32767)
+16744448 bytes transferred in 0.023071 secs (725779030 bytes/sec)
+write p1
+104857600 bytes transferred in 0.031625 secs (3315655336 bytes/sec)
+write p2 (3150 MiB)
+3303014400 bytes transferred in 0.613382 secs (5384922283 bytes/sec)
+verify p2
+p2 OK cc303942ba180ca2148318fb88a02804a5ec57ec6b6a7dae2636e1c660bab091
+loader OK 325723806240265a517f881229ee67e13ae5d22c7104076f7f5b8e646f116353
+BOOT is not compared (macOS adds hidden files on mount). Eject the card and boot. First boot grows the filesystem to the full partition once.
+--- MBR
+sig 55aa
+p1 type 0x0c start 32768 sectors 204800
+p2 type 0x83 start 237568 sectors 16777216
+p3 type 0x07 start 17014784 sectors 16539648
+p4 type 0x00 start 0 sectors 0
+--- fsck p3
+** Rechecking main boot region.
+** Rechecking alternate boot region.
+** The volume EASYROMS appears to be OK.
+--- diskutil
+/dev/disk6 (disk image):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:     FDisk_partition_scheme                        +17.2 GB    disk6
+   1:             Windows_FAT_32 BOOT                    104.9 MB   disk6s1
+   2:                      Linux                         8.6 GB     disk6s2
+   3:               Windows_NTFS EASYROMS                8.5 GB     disk6s3
