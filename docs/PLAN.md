@@ -7,7 +7,7 @@ Decisive number: boards that boot to the menu with sound and no hiss. Now 1 (Y35
 | Topic | Finding | Source |
 |---|---|---|
 | Panel choice | Community ArkOS: hold R1 + a button at power-on picks panel 0-4 (the boot script loads a different dtb). ArkOS4Clone: offline selector copies boot.ini + dtb. ROCKNIX: a panel overlay copied to `overlays/mipi-panel.dtbo` | r36s.org troubleshooting guide, r36sultra.com panel guide (via search), lead only: ArkOS4Clone repo not read |
-| Speaker hiss | Kernel 7 writes rk817 class-D regs 0x41=0x4c, 0x40=0x65, 0x38=0x20; 4.4 wrote 0xf7 / 0xa5 / 0x10 and DAC vol 1. Anti-pop regs 0x3d, 0x3e, 0x41 fix headphone hiss on another board. Cause on our board not proven | arkos4clone issue 539, aranorde audio-fix repo, our README |
+| Speaker hiss | Kernel 7 writes rk817 class-D regs 0x41=0x4c, 0x40=0x65, 0x38=0x20; 4.4 wrote 0xf7 / 0xa5 / 0x10 and DAC vol 1. Anti-pop regs 0x3d, 0x3e, 0x41 fix headphone hiss on another board. NOT CHECKED: that these regs cause our hiss - set the 4.4 values one at a time with i2cset and record the noise | arkos4clone issue 539, aranorde audio-fix repo, our README |
 | Suspend | ROCKNIX PRs 3220 / 3303 / 3304 / 3305 (dwc2 resume crash, SD rail, rk817 gauge). On a real R36S V30 sleep failed because the SD card-detect IRQ fired; keeping the SD rail on fixed it (3 of 3 suspends) | ROCKNIX/distribution PR 3220, gizlet/os PR 16 |
 | Updates | ROCKNIX has OTA; dArkOSen turned OTA off. We have a faster path: `r36sync` over the USB link | README, ROCKNIX docs |
 
@@ -16,7 +16,7 @@ Decisive number: boards that boot to the menu with sound and no hiss. Now 1 (Y35
 |---|---|---|---|
 | 1 | Speaker hiss: dump rk817 regs on console while a sound plays, then set 4.4 values one at a time with `i2cset` | A/B recording on the Mac (`beepmic`): noise floor in dB, before vs after | open |
 | 2 | Blank-card flash (p3 missing) | Flash a blank 16 GB card in the reader, boot it in the VM and `verify.py` PASS | open |
-| 3 | Panel picker: power-on key chooses dtb from `dtb/<panel>/` on BOOT; default keeps 2601 | boot.ini test in `bootsim.py`; real second panel NOT CHECKED (need a second board or the owner's other dtbs) | open |
+| 3 | Panel picker: power-on key chooses dtb from `dtb/<panel>/` on BOOT; default keeps 2601 | boot.ini test in `bootsim.py`; other panels NOT CHECKED (owner has 1 board): build their dtbs with mkdtb7.py from public stock dtbs, ship as "untested", testers report; the picker is tested on our panel by forcing each key and checking which dtb loaded | open |
 | 4 | Check the basics now marked NOT CHECKED: battery %, shutdown, Wi-Fi stick power | One console run, one copy command, logs on disk | open |
 | 5 | Suspend/resume: read PRs 3303-3305, port the SD rail + dwc2 fixes to our kernel 7.1.2 | `echo mem > /sys/power/state` 10 times, `suspend_stats` fail 0, USB link back after resume | open |
 | 6 | Hotkeys that match dArkOSen: SELECT+R Bluetooth, FN menu, SELECT+START quit | Press test on console, log of key events | open |
