@@ -2,7 +2,7 @@
 # r36-fastinit-main: the work of /sbin/r36-fastinit, run as a child of it (see there: systemd is started afterwards whatever happens here).
 # Why: the menu used to wait for systemd to start about 40 units (menu at 11.3 s) and for an initrd that the kernel does not need (mmc and btrfs are built in).
 # Order: API file systems (what systemd would mount), /tmp, recovery check (the safety step, before the menu), early udevd (device permissions), driver modules (background),
-# /roms, headphone stage (background), wait until the menu's devices are usable by user ark, menu supervisor (background, user ark), stop the early udevd.
+# /roms, card 2 on /roms2 (background), headphone stage (background), wait until the menu's devices are usable by user ark, menu supervisor (background, user ark), stop the early udevd.
 # Then systemd takes over (done by r36-fastinit, not here).
 # Each step may fail on its own. The menu is only started early when the recovery check ran, /roms is mounted and the devices are usable; otherwise emulationstation.service
 # starts it the old way (r36-es-adopt finds no supervisor). State for the units is in /run/r36-fastinit: recovery (check done), hpatt (headphone loop runs), frontend.pid, udevd.pid.
@@ -159,6 +159,24 @@ roms=0
 if mount -n /roms 2>/dev/null; then roms=1; k "/roms mounted"; else k "/roms NOT mounted (roms.mount will try)"; fi
 [ -d /roms/tools ] && mount -n /opt/system/Tools 2>/dev/null
 
+# /roms2 = games card 2 (TF2, label ROMS, fstab line LABEL=ROMS /roms2 ... nofail; roms2.mount). Root cause of "the menu lists no card 2 games": the menu scans /roms and /roms2 once at its start (~4 s) and
+# systemd mounted card 2 only at ~9.7 s. Mounted here too, in the background while the menu's devices become usable (no wait when the card is absent: the menu start never waits for it).
+# Card not there yet: left to roms2.mount (udev rule 61-r36-roms2.rules) and r36-roms2-rescan.service (it skips itself when /run/r36-fastinit/roms2 exists = mounted here before the menu).
+# Test overrides: R36_ROMS2DEV (default /dev/mmcblk1p1), R36_ROMS2TYPE (exfat), R36_ROMS2WAIT (polls of 50 ms for the node, default 20 = 1 s).
+ROMS2DEV=${R36_ROMS2DEV:-/dev/mmcblk1p1}
+roms2_job() {
+  n=0
+  while [ ! -b "$ROMS2DEV" ] && [ $n -lt ${R36_ROMS2WAIT:-20} ]; do sleep 0.05; n=$((n + 1)); done
+  [ -b "$ROMS2DEV" ] || { k "/roms2: $ROMS2DEV not there after $((n * 50)) ms (roms2.mount will mount the card when it shows up)"; exit 0; }
+  l=$(blkid -s LABEL -o value "$ROMS2DEV" 2>/dev/null)
+  [ "$l" = ROMS ] || { k "/roms2: $ROMS2DEV has label '$l', not ROMS: left to systemd"; exit 0; }
+  [ -d /roms2 ] || mkdir /roms2 2>/dev/null
+  if mnt "${R36_ROMS2TYPE:-exfat}" "$ROMS2DEV" /roms2 umask=000,uid=1000,gid=1000,noatime; then k "/roms2 mounted from $ROMS2DEV (node there after $((n * 50)) ms)"; else k "/roms2 NOT mounted (roms2.mount will try)"; fi
+  exit 0
+}
+r2pid=
+if [ $roms = 1 ] && ! ism /roms2; then roms2_job & r2pid=$!; fi
+
 # headphone anti-pop stage = r36-hpatt.service (a loop that rewrites one codec register every 2 s); the unit skips itself when this runs
 if [ -x /usr/local/bin/r36-hpatt.sh ]; then
   ( exec nice -n 10 /usr/local/bin/r36-hpatt.sh ) </dev/null >/dev/null 2>&1 &
@@ -170,6 +188,9 @@ perm=skipped
 if [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
   if [ "${R36_PERMWAIT:-1}" = 0 ]; then perm=ok; else perm=$(wait_perm); rc=$?; k "devices for user ark: $perm"; [ "$T" = 1 ] && { m=$(stat -c '%n %a %U:%G' /dev/dri/card0 /dev/mali0 /dev/input/event* 2>&1); tr "modes: $(echo $m)"; }; [ $rc = 0 ] || perm=; fi
 fi
+# card 2: when its device node exists the mount takes ~0.1 s, so the menu waits for it (it scans /roms2 once); when the node is not there the menu starts without it
+if [ -n "$r2pid" ] && [ -b "$ROMS2DEV" ]; then wait $r2pid; fi
+ism /roms2 && : > $D/roms2
 if [ -n "$perm" ] && [ -e $D/recovery ] && [ $roms = 1 ] && [ -x /usr/local/bin/r36-frontend.sh ]; then
   (
     cd /home/ark 2>/dev/null
@@ -185,6 +206,8 @@ fi
 # the debug dump (background, low priority, own session): only writes when the menu has no video= after 20 s
 [ $roms = 1 ] && { ( R36_FI_STAGE=debug exec setsid nice -n 10 /bin/sh "$0" ) </dev/null >/dev/null 2>&1 & }
 stop_udev
-tr "main: recovery=$([ -e $D/recovery ] && echo yes || echo no) roms=$roms frontend.pid=$(cat $D/frontend.pid 2>/dev/null)"
+# the card 2 job: still polling for a node that never came = stop it; a node that came late = let the mount finish (off the menu's way; roms2.mount adopts it)
+if [ -n "$r2pid" ]; then if [ -b "$ROMS2DEV" ]; then wait $r2pid; else kill $r2pid 2>/dev/null; fi; fi
+tr "main: roms2=$(ism /roms2 && echo yes || echo no) recovery=$([ -e $D/recovery ] && echo yes || echo no) roms=$roms frontend.pid=$(cat $D/frontend.pid 2>/dev/null)"
 k "done, systemd next"
 exit 0

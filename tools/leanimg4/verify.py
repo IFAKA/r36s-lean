@@ -12,9 +12,10 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
-USBDEV = os.path.basename(img).startswith('leanimg4-usbdev')   # option image: console over the OTG USB-C cable (BT15-BT18); every other image must have none of it
-FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
-INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev'))
+USBDEV = os.path.basename(img).startswith(('leanimg4-usbdev', 'leanimg4-roms2'))   # option image: console over the OTG USB-C cable (BT15-BT18); every other image must have none of it
+FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev', 'leanimg4-roms2'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
+ROMS2 = os.path.basename(img).startswith('leanimg4-roms2')   # card 2 mounted early by r36-fastinit-main + working rescan unit (BT19)
+INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev', 'leanimg4-roms2'))
 TRACE = os.path.basename(img).startswith('leanimg4-trace')   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
 # (INI above: no-udev initrd on BOOT, old one kept as initrd.stock)
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
@@ -101,7 +102,7 @@ if NOES:
         if m.mode & 0o170000 != 0o100000 or m.size > 2000000: continue
         if not (pth.startswith('/etc/systemd') or pth.startswith('/usr/local/bin') or pth.startswith('/usr/lib/systemd')): continue
         for n, l in enumerate(tr.read_bytes(ino).decode(errors='replace').split('\n'), 1):
-            if 'emulationstation.sh' in l or (l.startswith('ExecStart') and 'emulationstation' in l and 'r36-frontend' not in l and 'pkill -USR1 -x emulationstation' not in l) or 'R36_USE_ES' in l: hits.append('%s:%d' % (pth, n))
+            if 'emulationstation.sh' in l or (l.startswith('ExecStart') and 'emulationstation' in l and 'r36-frontend' not in l and 'pkill -USR1 -f ' not in l) or 'R36_USE_ES' in l: hits.append('%s:%d' % (pth, n))
     chk('N04 nothing starts ES: no emulationstation.sh / ES ExecStart / R36_USE_ES in /etc/systemd, /usr/lib/systemd, /usr/local/bin', not hits, ' '.join(hits))
     fe = rd('/usr/local/bin/r36-frontend.sh'); rc_ = rd('/usr/local/bin/r36-recovery.sh')
     ok = fe == pay2('r36-frontend.sh') and rc_ == pay2('r36-recovery.sh') and nodes['/usr/local/bin/r36-recovery.sh'][1].mode & 0o111 and nodes['/usr/local/bin/r36-frontend.sh'][1].mode & 0o111
@@ -381,6 +382,18 @@ if V4:
             chk('BT18 usbdev dtb: u2phy_otg (PHY of the OTG controller) status okay; usb20_otg keeps usb-role-switch and role-switch-default-mode host', ph_st == 'okay' and 'role-switch-default-mode = "host"' in dtb_txt and 'usb-role-switch;' in dtb_txt, str(ph_st))
         else:
             chk('BT18 production dtb keeps u2phy_otg disabled (only the usbdev image changes it)', ph_st == 'disabled', str(ph_st))
+        # BT19 card 2 (TF2) is mounted before the menu starts, and the late-card rescan works
+        if ROMS2:
+            mn19 = rd('/usr/local/sbin/r36-fastinit-main').decode(); rs19 = rd('/etc/systemd/system/r36-roms2-rescan.service').decode()
+            j_job, j_wait, j_perm = (mn19.find(x) for x in ('if [ $roms = 1 ] && ! ism /roms2; then roms2_job &', 'wait $r2pid; fi\nism /roms2 && : > $D/roms2', 'perm=$(wait_perm)'))
+            j_sup = mn19.find('exec setsid prlimit')
+            ok19 = 0 < j_job < j_wait and j_job < j_perm < j_wait < j_sup
+            ok19 = ok19 and 'R36_ROMS2WAIT:-20' in mn19 and 'blkid -s LABEL -o value' in mn19 and '"$l" = ROMS' in mn19 and 'umask=000,uid=1000,gid=1000,noatime' in mn19 and '/dev/mmcblk1p1' in mn19
+            ok19 = ok19 and 'ConditionPathExists=!/run/r36-fastinit/roms2' in rs19 and 'ExecStart=-/usr/bin/pkill -USR1 -f ^/usr/bin/emulationstation/emulationstation\n' in rs19 and ' -x ' not in rs19
+            ok19 = ok19 and link('/etc/systemd/system/roms2.mount.wants/r36-roms2-rescan.service') == '../r36-roms2-rescan.service' and b'/roms2 exfat nofail' in rd('/etc/fstab')
+            ok19 = ok19 and b'ID_FS_LABEL}=="ROMS"' in rd('/etc/udev/rules.d/61-r36-roms2.rules') and 'MENU=${R36_MENU:-/usr/bin/emulationstation/emulationstation}' in rd('/usr/local/bin/r36-frontend.sh').decode()
+            chk('BT19 card 2 early: r36-fastinit-main starts the /roms2 job after /roms and before the device wait, joins it before the menu supervisor only (node polled at most 1 s, label ROMS checked with blkid, same options as fstab), writes /run/r36-fastinit/roms2; the rescan unit (late card) skips itself then and matches the menu by command line (pkill -f, not -x: the 16-letter name is cut to 15 by the kernel); fstab, udev rule and enabled link unchanged',
+                ok19, str((j_job, j_perm, j_wait, j_sup)))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))

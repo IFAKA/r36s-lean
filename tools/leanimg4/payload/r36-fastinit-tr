@@ -65,6 +65,7 @@ full_dump() {
   echo "== ls -l /dev/dri /dev/input /dev/mali0 /dev/dma_heap"; ls -l /dev/dri /dev/input /dev/mali0 /dev/dma_heap 2>&1
   echo "== /proc/bus/input/devices"; cat /proc/bus/input/devices 2>&1
   echo "== id ark"; id ark 2>&1
+  echo "== card 2 evidence: /proc/partitions, mmc and exfat kernel lines (all of dmesg, the last-150 cut above lost them), by-label"; cat /proc/partitions 2>&1; timeout 5 dmesg 2>&1 | grep -iE 'mmc|exfat'; ls -l /dev/disk/by-label 2>&1; timeout 3 blkid 2>&1
   echo "== /proc/mounts"; cat /proc/mounts 2>&1
   for g in $D/*; do [ -f "$g" ] && { echo "== $g"; head -c 20000 "$g" 2>&1; }; done
   for g in /tmp/r36-frontend.log /tmp/r36menu.log /tmp/r36-frontend.stdout; do echo "== $g"; tail -c 20000 "$g" 2>&1; done

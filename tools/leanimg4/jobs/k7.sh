@@ -123,19 +123,8 @@ mkdir -p /m/roms2
 sed -i '\| /roms2 |d' /m/etc/fstab
 printf 'LABEL=ROMS /roms2 exfat nofail,defaults,umask=000,uid=1000,gid=1000,noatime 0 0\n' >> /m/etc/fstab
 printf 'ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="ROMS", ENV{SYSTEMD_WANTS}+="roms2.mount"\n' > /m/etc/udev/rules.d/61-r36-roms2.rules
-cat > /m/etc/systemd/system/r36-roms2-rescan.service <<'EOT'
-[Unit]
-Description=Menu re-scan after the games card is mounted
-After=roms2.mount
-BindsTo=roms2.mount
-[Service]
-Type=oneshot
-ExecStart=-/usr/bin/pkill -USR1 -x emulationstation
-[Install]
-WantedBy=roms2.mount
-EOT
-mkdir -p /m/etc/systemd/system/roms2.mount.wants && ln -sf ../r36-roms2-rescan.service /m/etc/systemd/system/roms2.mount.wants/r36-roms2-rescan.service
-chmod 644 /m/etc/udev/rules.d/61-r36-roms2.rules /m/etc/systemd/system/r36-roms2-rescan.service; echo "MALIPOL: $(grep -c always_on /m/etc/udev/rules.d/60-mali-k7.rules)"; echo "ROMS2: $(grep -c ' /roms2 ' /m/etc/fstab) $(grep -c device-timeout=3 /m/etc/fstab)"
+# (r36-roms2-rescan.service is written in the BOOTTIME block below: one source for the full build and for build_boottime.py)
+chmod 644 /m/etc/udev/rules.d/61-r36-roms2.rules; echo "MALIPOL: $(grep -c always_on /m/etc/udev/rules.d/60-mali-k7.rules)"; echo "ROMS2: $(grep -c ' /roms2 ' /m/etc/fstab) $(grep -c device-timeout=3 /m/etc/fstab)"
 # --- status light (owner 2026-12-04). LED A r36:status (dtb default on; menu script turns it off, shutdown paths turn it on), LED B r36:power (battery light).
 # udev: brightness files of our LEDs writable for the ark user. r36-led-on.service covers the power-button path (poweroff, reboot, halt).
 # fix-power-led (exported gpio77 on kernel 4.4) is removed: the pin is the r36:power LED now. batt_led.service keeps its unit; its script no longer crashes.
@@ -203,6 +192,25 @@ ExecStart=
 ExecStart=/usr/local/bin/r36-es-adopt run
 EOT
 chmod 644 /m/etc/systemd/system/emulationstation.service.d/adopt.conf; chown 0:0 /m/etc/systemd/system/emulationstation.service.d/adopt.conf
+# --- card 2 (TF2) and the menu. r36-fastinit-main mounts /roms2 before the menu starts when the card is there (marker /run/r36-fastinit/roms2); this unit is the fallback for a card that shows up later:
+# roms2.mount (asked by udev rule 61-r36-roms2.rules) starts it, it tells the menu to scan again. ROOT CAUSE of "the menu never re-scanned" (it never did since this unit exists): `pkill -x emulationstation` can match
+# nothing, because the kernel cuts a process name (comm) to 15 characters and "emulationstation" has 16, so the name is "emulationstatio" (procps says: a pattern longer than 15 characters matches nothing); the leading
+# `-` hid the failure. Fix: match the command line (-f) of the menu, which starts with its path (the games' bash -c wrappers only contain it later in the line). The unit is skipped when the early mount did it.
+cat > /m/etc/systemd/system/r36-roms2-rescan.service <<'EOT'
+[Unit]
+Description=Menu re-scan after the games card is mounted
+After=roms2.mount
+BindsTo=roms2.mount
+ConditionPathExists=!/run/r36-fastinit/roms2
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/pkill -USR1 -f ^/usr/bin/emulationstation/emulationstation
+[Install]
+WantedBy=roms2.mount
+EOT
+mkdir -p /m/etc/systemd/system/roms2.mount.wants && ln -sf ../r36-roms2-rescan.service /m/etc/systemd/system/roms2.mount.wants/r36-roms2-rescan.service
+chmod 644 /m/etc/systemd/system/r36-roms2-rescan.service; chown 0:0 /m/etc/systemd/system/r36-roms2-rescan.service
+echo "RESCAN-UNIT: $(grep -c 'pkill -USR1 -f' /m/etc/systemd/system/r36-roms2-rescan.service)"
 # BOOTTIME-END
 wget -q -O /tmp/rec.sh $H/x/r36-recovery.sh && cat /tmp/rec.sh > /m/usr/local/bin/r36-recovery.sh && echo RECOVERY-OK
 rm -f /m/etc/systemd/system/fix-power-led.service /m/etc/systemd/system/multi-user.target.wants/fix-power-led.service /m/usr/local/bin/fix_power_led
