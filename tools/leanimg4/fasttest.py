@@ -21,8 +21,9 @@ ENV = dict(os.environ, MTOOLS_SKIP_CHECK='1')
 STUB = r'''#!/bin/bash
 n=$(cat /tmp/stub.n 2>/dev/null || echo 0); n=$((n + 1)); echo $n > /tmp/stub.n
 up=$(cut -d' ' -f1 /proc/uptime); sdb=$([ -d /run/systemd/system ] && echo yes || echo no)
+ns=0; for d in /roms/*/ /roms2/*/; do case $d in */tools/) continue ;; esac; if [ -n "$(ls -A "$d" 2>/dev/null)" ]; then ns=$((ns + 1)); fi; done   # stands in for the menu's scan of /roms and /roms2: systems that hold a file
 s0=$(date +%s%N); sudo true; s1=$(date +%s%N)
-echo "run=$n uptime=$up user=$(id -un) pid1=$(cat /proc/1/comm) systemd_up_before_sudo=$sdb systemd_up_after=$([ -d /run/systemd/system ] && echo yes || echo no) sudo_ms=$(( (s1 - s0) / 1000000 )) cg=$(cat /proc/self/cgroup)" >> /tmp/stub.log
+echo "run=$n uptime=$up user=$(id -un) pid1=$(cat /proc/1/comm) systemd_up_before_sudo=$sdb systemd_up_after=$([ -d /run/systemd/system ] && echo yes || echo no) sudo_ms=$(( (s1 - s0) / 1000000 )) systems=$ns roms2_mounted=$(grep -c ' /roms2 ' /proc/mounts) cg=$(cat /proc/self/cgroup)" >> /tmp/stub.log
 perm=""; for f in /dev/input/event* /dev/dri/card* /dev/dma_heap/* /dev/mali0; do [ -e "$f" ] || continue; r=-; w=-; [ -r "$f" ] && r=r; [ -w "$f" ] && w=w; perm="$perm $f:$(stat -c %a:%U:%G "$f"):as_ark=$r$w"; done
 echo "perm$perm" >> /tmp/stub.perm
 echo video=ok >> "${R36_LOG:-/tmp/r36menu.log}"
@@ -52,6 +53,13 @@ c es-cgroup-procs=$(for p in $(cat $cg/cgroup.procs 2>/dev/null); do echo -n "$p
 for u in tmp.mount roms.mount opt-system-Tools.mount boot.mount recovery-check.service r36-hpatt.service systemd-modules-load.service r36-early-audio.service NetworkManager.service ssh.service r36-usbdev.service; do c unit $u $(systemctl is-active $u 2>&1 | head -1) result=$(systemctl show $u -p Result --value 2>&1 | head -1)"/"cond=$(systemctl show $u -p ConditionResult --value 2>&1 | head -1); done
 for m in /tmp /roms /opt/system/Tools /boot; do c mount $m $(findmnt -no SOURCE,FSTYPE $m 2>&1 | head -1); done
 c tmp-has-stub=$([ -e /tmp/stub.log ] && echo yes || echo no) tmp-has-frontend-log=$([ -e /tmp/r36-frontend.log ] && echo yes || echo no)
+n=0; while [ -b /dev/vdd ] && ! grep -q ' /roms2 ' /proc/mounts && [ $n -lt 150 ]; do sleep 0.1; n=$((n + 1)); done; sleep 3
+c "roms2: waited-for-mount=$((n * 100))ms"
+c "roms2: mounts-of-/roms2=$(grep -c ' /roms2 ' /proc/mounts) $(findmnt -no SOURCE,FSTYPE /roms2 2>&1 | head -1) roms2.mount=$(systemctl is-active roms2.mount) rescan=$(systemctl is-active r36-roms2-rescan) rescan-cond=$(systemctl show r36-roms2-rescan -p ConditionResult --value) marker=$([ -e /run/r36-fastinit/roms2 ] && echo yes || echo no) game=$(ls /roms2/gba 2>&1 | head -1)"
+c "roms2-stub-runs: $(wc -l < /tmp/stub.log) (a re-scan signal would restart the menu = more runs)"
+mkdir -p /tmp/pk; cp /bin/sleep /tmp/pk/emulationstation; /tmp/pk/emulationstation 30 & p1=$!; (exec -a /usr/bin/emulationstation/emulationstation sleep 30) & p2=$!; sleep 0.3
+c "pkill-proof: comm-of-a-process-named-emulationstation=$(cat /proc/$p1/comm) pkill-x=$(pkill -0 -x emulationstation 2>/dev/null; echo rc$?) pkill-x-cut=$(pkill -0 -x emulationstatio 2>/dev/null; echo rc$?) pkill-f=$(pkill -0 -f ^/usr/bin/emulationstation/emulationstation; echo rc$?)"
+kill $p1 $p2 2>/dev/null
 c failed-units=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')
 c ip=$(ip -br addr | tr '\n' ';')
 c sound-cards=$(cat /proc/asound/cards 2>&1 | head -1)
@@ -99,7 +107,8 @@ def prep(img, name, variant='ok', extra=None):   # extra = (shell text run in th
            'ln -sf /etc/systemd/system/r36-itest.service /r/etc/systemd/system/multi-user.target.wants/r36-itest.service\n'
            'mkdir -p /r/etc/systemd/system/emulationstation.service.d; wget -q -O /r/etc/systemd/system/emulationstation.service.d/zz-test.conf $H/dropin\n'
            'sed -i "s#^/dev/mmcblk0p3 /roms exfat nofail,defaults,auto,umask=000,uid=1000,gid=1000,noatime#/dev/vdc /roms vfat nofail,umask=000,uid=1000,gid=1000,noatime#" /r/etc/fstab\n'
-           'grep -c "^/dev/vdc /roms vfat" /r/etc/fstab\n')
+           'grep -c "^/dev/vdc /roms vfat" /r/etc/fstab\n'
+           + ('sed -i "s#^LABEL=ROMS /roms2 exfat#LABEL=ROMS /roms2 vfat#" /r/etc/fstab; grep -c "^LABEL=ROMS /roms2 vfat" /r/etc/fstab\n' if os.environ.get('FT_ROMS2') else ''))   # FT_ROMS2: the VM disk for card 2 is FAT (the Alpine kernel has no exfat for the image's modules)
     routes = {'/stub': lambda w: w.write(STUB.encode()), '/check': lambda w: w.write(CHECK.encode()), '/unit': lambda w: w.write(UNIT), '/dropin': lambda w: w.write(DROPIN)}
     if variant != 'ok':
         if variant == 'delay':   # the real wrapper plus a 6 s sleep before the exec of systemd: the menu supervisor and the stub (sudo) run with no systemd for 6 s
@@ -141,16 +150,24 @@ def run(img, name, label, scen='flags', recovery=False, timeout=300):
         open(rs, 'w').write('#!/bin/sh\necho "RECOVERY-SH-RAN uptime $(cut -d\' \' -f1 /proc/uptime)" > /dev/kmsg\ntouch /boot/recovery.ran\n')
         subprocess.run(['mcopy', '-o', '-i', bootraw, rs, '::recovery.sh'], check=True, env=ENV)
     roms = os.path.join(VT, label + '-roms.img'); subprocess.run(['cp', '-c', roms_img(), roms], check=True)
+    extra_drv, extra_cmd = [], ''
+    if os.environ.get('FT_ROMS2'):   # test of card 2: /roms holds one system (nes); FT_ROMS2DISK=1 adds a FAT disk labelled ROMS (vdd) with one system (gba), the stand-in for TF2
+        g = os.path.join(VT, 'fake-game.bin'); open(g, 'wb').write(b'x' * 4096)
+        subprocess.run(['mmd', '-i', roms, '::nes'], check=True, env=ENV); subprocess.run(['mcopy', '-i', roms, g, '::nes/a.nes'], check=True, env=ENV)
+        if os.environ.get('FT_ROMS2DISK') == '1':
+            r2 = os.path.join(VT, label + '-roms2.img'); open(r2, 'wb').truncate(64 << 20)
+            subprocess.run(['mformat', '-i', r2, '-F', '-v', 'ROMS', '::'], check=True, env=ENV); subprocess.run(['mmd', '-i', r2, '::gba'], check=True, env=ENV); subprocess.run(['mcopy', '-i', r2, g, '::gba/b.gba'], check=True, env=ENV)
+            extra_drv = ['-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % r2]; extra_cmd = 'R36_ROMS2DEV=/dev/vdd R36_ROMS2TYPE=vfat '
     ov = os.path.join(VT, label + '-root.qcow2')
     if os.path.exists(ov): os.remove(ov)
     bk = 'json:' + json.dumps({'driver': 'raw', 'offset': P2, 'size': P2SZ, 'file': {'driver': 'file', 'filename': scr}})
     subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'raw', '-b', bk, ov], check=True)
     new = name.startswith('new') or name.startswith('fast')
     app = ('console=ttyAMA0 root=/dev/vda rootfstype=btrfs rootwait rw loglevel=7 printk.time=1 panic=-1 net.ifnames=0 systemd.log_level=info systemd.log_target=kmsg r36test=%s ' % scen)
-    if new: app += 'init=/sbin/r36-fastinit R36_BOOTDEV=/dev/vdb R36_MENU=/usr/local/bin/r36-stubmenu R36_DEVWAIT=0 R36_WATCH=0 R36_BUTTONMON=/nonexistent ' + ('R36_PADMATCH=%s R36_NEEDMALI=0 ' % os.environ.get('FT_PAD', 'virtio') if DEVS else 'R36_PERMWAIT=0 ') + os.environ.get('FT_EXTRA', '')
+    if new: app += 'init=/sbin/r36-fastinit R36_BOOTDEV=/dev/vdb ' + extra_cmd + 'R36_MENU=/usr/local/bin/r36-stubmenu R36_DEVWAIT=0 R36_WATCH=0 R36_BUTTONMON=/nonexistent ' + ('R36_PADMATCH=%s R36_NEEDMALI=0 ' % os.environ.get('FT_PAD', 'virtio') if DEVS else 'R36_PERMWAIT=0 ') + os.environ.get('FT_EXTRA', '')
     cmd = ['qemu-system-aarch64', '-M', 'virt', '-accel', 'hvf', '-cpu', 'host', '-m', '2048', '-smp', '4', '-kernel', os.path.join(VMDIR, 'vmlinuz-virt'), '-initrd', ti, '-append', app,
            '-nographic', '-no-reboot', '-drive', 'file=%s,format=qcow2,if=virtio,cache=unsafe' % ov, '-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % bootraw,
-           '-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % roms, '-netdev', 'user,id=n0', '-device', 'virtio-net-device,netdev=n0'] + (['-device', 'virtio-keyboard-pci', '-device', 'virtio-gpu-pci', '-display', 'none'] if DEVS else [])
+           '-drive', 'file=%s,format=raw,if=virtio,cache=unsafe' % roms] + extra_drv + ['-netdev', 'user,id=n0', '-device', 'virtio-net-device,netdev=n0'] + (['-device', 'virtio-keyboard-pci', '-device', 'virtio-gpu-pci', '-display', 'none'] if DEVS else [])
     log = os.path.join(VT, label + '.log')
     with open(log, 'wb') as lf:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT)
