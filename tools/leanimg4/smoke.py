@@ -50,5 +50,5 @@ lines.append('NOTE S02: all 10 failed units need console hardware that the VM do
 nf = sum(1 for l in lines if l.startswith('SMOKE FAIL'))
 npass = sum(1 for l in lines if l.startswith('SMOKE PASS'))
 lines.append('smoke: %d PASS, %d FAIL%s' % (npass, nf, '' if 'SMOKE-END' in txt else ' (checker did not finish: see out/leanimg/smoke.log)'))
-open(os.path.join(HERE, 'smoke4.txt' if NOES else 'smoke.txt'), 'w').write('\n'.join(lines) + '\n')
+open(os.path.join(HERE, 'smoke5.txt' if os.path.basename(img).startswith('leanimg4-boottime') else 'smoke4.txt' if NOES else 'smoke.txt'), 'w').write('\n'.join(lines) + '\n')
 print('\n'.join(lines))
