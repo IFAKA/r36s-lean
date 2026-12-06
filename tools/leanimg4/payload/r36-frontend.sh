@@ -5,6 +5,7 @@
 # missing, the menu crashed 3 times within 20 s, or the user left the menu (Start+Select).
 # Flags in /tmp as written by the stock tools: es-restart (start again), es-sysrestart (reboot), es-shutdown (power off).
 # Test overrides (all optional): R36_MENU R36_RECOVERY R36_TMPDIR R36_HOME R36_ADOPT R36_BUTTONMON R36_WATCH R36_CMD_OFF R36_CMD_REBOOT R36_LED_DIR
+# R36_DEVWAIT=0 skips the device wait below (tests); R36_DEVWAIT_MAX seconds (default 8), R36_DEVROOT (/dev) and R36_INPUTS (/proc/bus/input/devices) replace the paths (tests).
 MENU=${R36_MENU:-/usr/bin/emulationstation/emulationstation}
 RECOVERY=${R36_RECOVERY:-/usr/local/bin/r36-recovery.sh}
 T=${R36_TMPDIR:-/tmp}
@@ -135,6 +136,26 @@ rebind_fbcon() {
   printf '\033c' > "${R36_TTY:-/dev/tty1}" 2>/dev/null
 }
 
+# The menu starts as soon as udev has been triggered (emulationstation.service.d/early.conf), no longer after systemd-udev-settle, so the nodes it needs may appear a moment later:
+# the card of the GPU (/dev/dri/card0), /dev/mali0 writable by this user (udev rule 60-mali-k7.rules sets mode 0666 after the node is made) and the joypad input
+# (dtb joypad-name "GO-Super Gamepad", driver rocknix-singleadc-joypad, listed with an eventN handler that exists in /dev/input). Polls every 0.1 s, at most 8 s, logs the time.
+# On timeout it logs which one is missing and goes on (the menu watchdog and the recovery menu stay as they are).
+wait_devices() {
+  [ "${R36_DEVWAIT:-1}" = 0 ] && return 0
+  local D=${R36_DEVROOT:-/dev} IN=${R36_INPUTS:-/proc/bus/input/devices} max=$(( ${R36_DEVWAIT_MAX:-8} * 10 )) n=0 ok_drm ok_mali ok_pad e
+  while :; do
+    ok_drm=0; ok_mali=0; ok_pad=0
+    [ -e "$D/dri/card0" ] && ok_drm=1
+    [ -w "$D/mali0" ] && ok_mali=1
+    for e in $(awk '/^N: Name=/{m=(tolower($0) ~ /go-super gamepad|joypad/)} m && /^H: Handlers=/{print}' "$IN" 2>/dev/null | grep -oE 'event[0-9]+'); do [ -e "$D/input/$e" ] && { ok_pad=1; break; }; done
+    [ $((ok_drm + ok_mali + ok_pad)) = 3 ] && { log "devices ready after $((n / 10)).$((n % 10)) s (card0, mali0, joypad)"; return 0; }
+    [ $n -ge $max ] && break
+    sleep 0.1; n=$((n + 1))
+  done
+  log "devices NOT all ready after $((n / 10)).$((n % 10)) s: card0=$ok_drm mali0=$ok_mali joypad=$ok_pad, going on"
+  return 0
+}
+
 pid=0
 term() { [ "$pid" -gt 0 ] && kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null; exit 0; }
 trap term TERM INT
@@ -151,6 +172,7 @@ adopt() {
 
 crashes=""        # SECONDS of recent crashes
 rec=""            # reason to open the recovery menu before the next start
+wait_devices
 if [ -r "$BUTTONMON" ]; then
   sudo chmod 666 /dev/tty1 2>/dev/null
   . "$BUTTONMON"
