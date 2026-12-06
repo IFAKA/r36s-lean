@@ -1,0 +1,15 @@
+r36sync backup, 2026-12-06, first full run (nothing on the Mac yet): 69,460 files, 2.52 GB, 11 min 33 s over the USB link
+terminal_venv/lib/python3.13/site-packages/sdl2/test/resources/tuffy.ttf
+
+sent 1536668 bytes  received 805457551 bytes  8069942190000 bytes/sec
+total size is 2523084873  speedup is 3.13
+Number of files: 70895
+Number of files transferred: 69460
+Total file size: 2523084873 B
+Total transferred file size: 2523084696 B
+Unmatched data: 2523084696 B
+Matched data: 0 B
+File list size: 2210066 B
+Total sent: 1536672 B
+Total received: 805401083 B
+tools/r36sync backup  12.01s user 20.89s system 4% cpu 11:33.15 total
