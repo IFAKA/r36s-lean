@@ -1,0 +1,93 @@
+#!/bin/sh
+# r36-usbdev: use the real console from a Mac over the OTG USB-C cable (usbdev image only; nothing else in the image calls this).
+# Run by r36-usbdev.service (After=basic.target, no Before=, Nice=10: it never delays the menu or the boot). `r36-usbdev` = start, `r36-usbdev stop` = undo.
+# Switch: the file `r36-usbdev` on the BOOT (FAT) partition. Without it this script exits at once and changes nothing, so a USB Wi-Fi stick in the OTG port keeps working as host.
+# The flag is read here (/boot when systemd mounted it, else BOOT is mounted read-only for the look and unmounted again, like the recovery check in r36-fastinit-main).
+# The first word inside the flag file picks the USB network class: ncm (default, empty file) or ecm. macOS has a driver for both, no setup on the Mac.
+# What it does: role of the OTG controller = device, configfs gadget `r36` with ONE network function (usb0 on the console, 10.55.0.1/24), UDC bound, then starts
+#   r36-usbdev-sshd.service (sshd on 10.55.0.1 only) and r36-usbdev-dhcp.service (dnsmasq DHCP on usb0 only: offers 10.55.0.2, no DNS, no router).
+# No USB serial (ACM) on purpose: the 7.1.2 kernel has CONFIG_USB_CONFIGFS_ACM, _SERIAL and FunctionFS off (config read from the Image), so there is no tty on the cable.
+# Test overrides (VM): R36_USBDEV_FLAG (flag file path, skips BOOT), R36_BOOTDEV, R36_CFS (configfs mount), R36_UDC_DIR, R36_ROLE_DIR, R36_NO_NET=1 (no ip/systemctl).
+# Never writes a password, key or hash anywhere; the log (/run/r36-usbdev.log, tmpfs) has only steps.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+BOOTDEV=${R36_BOOTDEV:-/dev/mmcblk0p1}
+CFS=${R36_CFS:-/sys/kernel/config}
+UDC_DIR=${R36_UDC_DIR:-/sys/class/udc}
+ROLE_DIR=${R36_ROLE_DIR:-/sys/class/usb_role}
+LOG=/run/r36-usbdev.log
+G=$CFS/usb_gadget/r36
+IPADDR=10.55.0.1/24
+DEVMAC=02:72:36:00:00:01
+HOSTMAC=02:72:36:00:00:02
+log() { read -r up _ < /proc/uptime 2>/dev/null; echo "r36-usbdev: $* (uptime ${up:-?} s)" >> $LOG 2>/dev/null; echo "r36-usbdev: $*"; }
+
+teardown() {
+  [ "${R36_NO_NET:-0}" = 1 ] || systemctl stop r36-usbdev-sshd.service r36-usbdev-dhcp.service >/dev/null 2>&1
+  [ -d "$G" ] || return 0
+  echo "" > "$G/UDC" 2>/dev/null
+  rm -f "$G"/configs/c.1/ncm.usb0 "$G"/configs/c.1/ecm.usb0
+  rmdir "$G"/configs/c.1/strings/0x409 "$G"/configs/c.1 "$G"/functions/ncm.usb0 "$G"/functions/ecm.usb0 "$G"/strings/0x409 "$G" 2>/dev/null
+  for f in "$ROLE_DIR"/*/role; do [ -e "$f" ] && echo host > "$f" 2>/dev/null; done
+  log "gadget removed, role host"
+}
+[ "${1:-}" = stop ] && { teardown; exit 0; }
+
+# --- the flag
+flag=
+if [ -n "${R36_USBDEV_FLAG:-}" ]; then
+  [ -e "$R36_USBDEV_FLAG" ] && flag=$R36_USBDEV_FLAG
+elif [ -e /boot/r36-usbdev ]; then flag=/boot/r36-usbdev
+elif ! grep -q ' /boot ' /proc/mounts 2>/dev/null; then
+  t=/run/r36-usbdev-boot; mkdir -p $t 2>/dev/null
+  if mount -n -t vfat -o ro "$BOOTDEV" $t 2>/dev/null; then
+    [ -e $t/r36-usbdev ] && { mode=; read -r mode _ < $t/r36-usbdev 2>/dev/null; flag=/run/r36-usbdev.flag; echo "$mode" > $flag; }
+    umount -n $t 2>/dev/null
+  fi
+fi
+[ -n "$flag" ] || exit 0          # no flag: nothing changes
+mode=; read -r mode _ < "$flag" 2>/dev/null
+case $mode in ecm) FN=ecm.usb0 ;; *) mode=ncm; FN=ncm.usb0 ;; esac
+true > $LOG 2>/dev/null   # not the builtin `:` (a failed redirect on a special builtin ends a POSIX shell)
+log "flag found, class $mode"
+
+# --- gadget support and a controller
+if [ ! -d "$CFS/usb_gadget" ]; then
+  [ "${R36_NO_NET:-0}" = 1 ] || { modprobe -q libcomposite 2>/dev/null; mountpoint -q "$CFS" 2>/dev/null || mount -t configfs none "$CFS" 2>/dev/null; }
+fi
+[ -d "$CFS/usb_gadget" ] || { log "no configfs usb_gadget: kernel has no gadget support, nothing to do"; exit 0; }
+n=0; udc=
+while [ $n -lt 25 ]; do
+  udc=$(ls "$UDC_DIR" 2>/dev/null | head -n 1)
+  [ -n "$udc" ] && break
+  sleep 0.2; n=$((n + 1))
+done
+[ -n "$udc" ] || { log "no UDC (USB device controller) after 5 s: nothing to do"; exit 0; }
+log "UDC $udc"
+
+# --- role: the OTG controller (dwc2, usb-role-switch) starts in host; this switches it to device (a Wi-Fi stick in the port stops working while this runs)
+for f in "$ROLE_DIR"/*/role; do
+  [ -e "$f" ] || continue
+  echo device > "$f" 2>/dev/null; log "role $(cat "$f" 2>/dev/null) ($f)"
+done
+
+# --- gadget (configfs wants this order; teardown() removes it in reverse)
+teardown >/dev/null 2>&1
+mkdir -p "$G" && cd "$G" || { log "cannot create $G"; exit 0; }
+echo 0x1d6b > idVendor; echo 0x0104 > idProduct; echo 0x0100 > bcdDevice; echo 0x0200 > bcdUSB
+mkdir -p strings/0x409 configs/c.1/strings/0x409 "functions/$FN"
+echo r36s-usbdev > strings/0x409/serialnumber; echo ArkOS > strings/0x409/manufacturer; echo "R36S (USB network)" > strings/0x409/product
+echo "USB network" > configs/c.1/strings/0x409/configuration; echo 100 > configs/c.1/MaxPower
+echo $DEVMAC > "functions/$FN/dev_addr"; echo $HOSTMAC > "functions/$FN/host_addr"
+ln -s "$G/functions/$FN" configs/c.1/ || { log "cannot link function"; exit 0; }
+echo "$udc" > UDC 2>/dev/null || { log "cannot bind UDC $udc (dmesg has the reason)"; exit 0; }
+log "gadget bound to $udc"
+[ "${R36_NO_NET:-0}" = 1 ] && exit 0
+
+# --- network: u_ether registers the netdev (usb0) when the function binds
+IF=$(cat "$G/functions/$FN/ifname" 2>/dev/null); IF=${IF:-usb0}
+n=0; while [ ! -e /sys/class/net/$IF ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+[ -e /sys/class/net/$IF ] || { log "no network device $IF after 5 s"; exit 0; }
+ip addr flush dev $IF 2>/dev/null; ip addr add $IPADDR dev $IF && ip link set $IF up && log "$IF up, $IPADDR"
+systemctl start --no-block r36-usbdev-sshd.service r36-usbdev-dhcp.service
+exit 0

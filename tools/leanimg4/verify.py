@@ -12,8 +12,9 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
-FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
-INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace'))
+USBDEV = os.path.basename(img).startswith('leanimg4-usbdev')   # option image: console over the OTG USB-C cable (BT15-BT18); every other image must have none of it
+FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
+INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev'))
 TRACE = os.path.basename(img).startswith('leanimg4-trace')   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
 # (INI above: no-udev initrd on BOOT, old one kept as initrd.stock)
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
@@ -21,6 +22,7 @@ man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'mani
 fs, t = B.open_default(img, P2)
 nodes = {p: (ino, m, tr) for (p, ino, m), tr in t.walk()}
 fails = 0
+USBP = {'/usr/local/sbin/r36-usbdev', '/etc/systemd/system/r36-usbdev.service', '/etc/systemd/system/r36-usbdev-sshd.service', '/etc/systemd/system/r36-usbdev-dhcp.service', '/etc/systemd/system/multi-user.target.wants/r36-usbdev.service', '/etc/NetworkManager/conf.d/r36-usbdev.conf', '/home/ark/.ssh', '/home/ark/.ssh/authorized_keys'}   # usbdev image only
 BISP = {'/etc/systemd/system/r36-beepbisect.service', '/etc/systemd/system/sysinit.target.wants/r36-beepbisect.service', '/usr/local/bin/r36-beepbisect.sh', '/etc/systemd/system/multi-user.target.wants/emulationstation.service'}
 
 
@@ -162,7 +164,7 @@ if V3:
     chk('U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2', all(same), str([i for i, k in enumerate(same) if not k]))
     ad, rm_ = sorted(set(nodes) - set(bn)), sorted(set(bn) - set(nodes))
     K7OK = _re.compile(r'^(/usr/lib/modules/(7\.1\.2|4\.4\.189)(/.*)?|/boot/config-4\.4\.189|/usr/lib/firmware/.*|/usr/lib/(aarch64-linux-gnu|arm-linux-gnueabihf)/(libmali\.so\.1\.10\.0|libmali-bifrost-g31-rxp0-gbm\.so)|/usr/bin/amixer\.real|/opt/system/Game Video Test\.sh|/home/ark/\.config/\.GameLoadingIMode[A-Z]+|/etc/modules-load\.d/k7\.conf|/etc/modprobe\.d/nopanfrost\.conf|/etc/r36-build-id|/usr/local/bin/r36-usbgadget\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?dmc-governor\.service|/usr/local/bin/(Change LED to (Green|Red)\.sh|batt_life_warning\.py\.(green|red)|fix_power_led\.(green|red))|/opt/system/Advanced/(OTG_fix\.sh|60hz_display_timing_patcher\.sh|dArkOSen_dtb_patcher_v1\.2\.sh)|/roms2|/etc/systemd/system/batt_led\.service\.d(/early\.conf)?|/etc/systemd/system/((gpu-freq|gamma-persist)\.service\.d(/wait\.conf)?|(emulationstation|recovery-check|r36-hpatt)\.service\.d(/early\.conf)?|tmp\.mount)|/etc/systemd/system/emulationstation\.service\.d/adopt\.conf|/usr/sbin/r36-fastinit|/usr/local/sbin(/r36-fastinit-main|/r36-fastinit-tr)?|/usr/local/bin/r36-es-adopt|/etc/udev/rules\.d/60-mali-k7\.rules|/etc/udev/rules\.d/61-r36-roms2\.rules|/etc/systemd/system/(roms2\.mount\.wants/)?r36-roms2-rescan\.service|/etc/systemd/system/r36-early-audio\.service|/etc/systemd/system/sysinit\.target\.wants(/r36-early-audio\.service)?|/usr/local/bin/r36-audio-dump\.sh|/usr/local/bin/r36-hpatt\.sh|/etc/systemd/system/(multi-user\.target\.wants/)?r36-hpatt\.service|/etc/systemd/system/roms2\.mount\.wants|/etc/udev/rules\.d/62-r36-led\.rules|/etc/systemd/system/r36-led-on\.service|/etc/systemd/system/(poweroff|reboot|halt)\.target\.wants(/r36-led-on\.service)?|/etc/systemd/system/(multi-user\.target\.wants/)?fix-power-led\.service|/usr/local/bin/fix_power_led)$') if V4 else None
-    odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p)) and not (BIS and p in BISP)]
+    odd = [p for p in ad + rm_ if not OKP.match(p) and not (K7OK and K7OK.match(p)) and not (BIS and p in BISP) and not (USBDEV and p in USBP)]
     chk('R01c (leanimg3) node set differs from leanimg2 only by explained paths: %d added, %d removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0)' % (len(ad), len(rm_)), not odd, str(odd[:5]))
     bv = rd('/usr/local/bin/boot_volume.sh')
     chk('K13 speaker path: the rk817 Playback Mux stays at the kernel default HP (amp is fed from HPOL/HPOR): boot_volume.sh does not set it, no r36-hpmux service or script', b'Playback Mux' not in bv and b'amixer' in bv and '/usr/local/bin/r36-hpmux.py' not in nodes and '/etc/systemd/system/r36-hpmux.service' not in nodes)
@@ -210,7 +212,7 @@ if V4:
     # K02 BOOT: new kernel files equal the staged files
     bsha = {n: mt('mtype', '::' + n) for n in ('Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini')}
     if INI: bsha['initrd'] = mt('mtype', '::initrd.stock')   # K02 compares the kernel-set initrd.7 with the OLD initrd, BT07 checks the new one
-    want = {'Image': CARD + '/Image.7', 'initrd': CARD + '/initrd.7', 'rk3326-y3506.dtb': CARD + '/rk3326-y3506.dtb', 'boot.ini': os.path.join(HERE, 'boot.ini')}
+    want = {'Image': CARD + '/Image.7', 'initrd': CARD + '/initrd.7', 'rk3326-y3506.dtb': (os.path.join(d, 'usbdev/rk3326-y3506.dtb') if USBDEV else CARD + '/rk3326-y3506.dtb'), 'boot.ini': os.path.join(HERE, 'boot.ini')}
     bad = [n for n, f in want.items() if bsha[n] is None or sha(bsha[n]) != sha(open(f, 'rb').read())]
     chk('K02 BOOT Image, initrd, rk3326-y3506.dtb equal the kernel set (sha256) and boot.ini equals tools/leanimg4/boot.ini', not bad, 'Image %s initrd %s dtb %s' % tuple(sha(bsha[n])[:12] for n in ('Image', 'initrd', 'rk3326-y3506.dtb')) if not bad else str(bad))
     dtbk = bsha['rk3326-y3506.dtb'] or b''
@@ -220,7 +222,7 @@ if V4:
     # K03 BOOT: exactly the wanted file set, no 4.4 / selector / flag files
     top = [l.strip().lstrip(':/') for l in (mt('mdir', '-b', '::') or b'').decode().split('\n') if l.strip()]
     HW = ['rk3326-odroidgo3-linux.dtb', 'rk3326-odroidgo2-linux.dtb', 'rk3326-odroidgo2-linux-v11.dtb', 'rk3326-anbernic-rg351v.dtb', 'rk3326-gameconsole-r33s.dtb', 'rk3326-gameforce-chi.dtb', 'rk3326-magicx-xu10.dtb', 'rk-kernel.dtb']
-    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set())
+    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set()) | ({'r36-usbdev'} if USBDEV else set())
     chk('K03 BOOT holds only: %s (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/)' % ' '.join(sorted(wantset)), {x.lower().rstrip('/') for x in top} == {x.lower() for x in wantset}, str(sorted(set(top) ^ wantset)))
     free = (mt('mdir', '::') or b'').decode().strip().split('\n')[-1]
     fb = int(''.join(c for c in free.split('bytes')[0] if c.isdigit()) or 0)
@@ -342,6 +344,43 @@ if V4:
         okt = okt and 'T=${R36_TRACE:-0}' in mn and 'tr() { [ "$T" = 1 ]' in mn and mn.count('[ "$T" = 1 ] ||') >= 3 and 'modprobe starts' in mn and 'early udevd starting' in mn and 'modes:' in mn
         chk('BT14 boot trace: r36-fastinit-tr writes screen (tty1), kernel log and /boot/fastinit-trace.txt only when BOOT holds r36-fastinit-trace; wrapper probes before main and closes BOOT before systemd; main traces every step; dumps at 25 s and 60 s; marker present %s' % ('(trace image: required)' if TRACE else '(production image: must NOT exist)'),
             okt and has_marker == TRACE, str((okt, has_marker)))
+        # BT15-BT18 usbdev option (console over the OTG USB-C cable): present and enabled only on the usbdev image, flag file only there
+        UF = {'/usr/local/sbin/r36-usbdev': 'r36-usbdev', '/etc/systemd/system/r36-usbdev.service': 'r36-usbdev.service', '/etc/systemd/system/r36-usbdev-sshd.service': 'r36-usbdev-sshd.service', '/etc/systemd/system/r36-usbdev-dhcp.service': 'r36-usbdev-dhcp.service'}
+        wl = '/etc/systemd/system/multi-user.target.wants/r36-usbdev.service'
+        flag = mt('mtype', '::r36-usbdev')
+        if USBDEV:
+            okf = all(p in nodes and nodes[p][1].mode & 0o170000 == 0o100000 and rd(p) == pay2(n) for p, n in UF.items()) and nodes['/usr/local/sbin/r36-usbdev'][1].mode & 0o755 == 0o755
+            okf = okf and link(wl) in ('../r36-usbdev.service', '/etc/systemd/system/r36-usbdev.service') and flag is not None and flag.split(b'\n')[0].strip() in (b'', b'ncm', b'ecm')
+            okf = okf and '/etc/NetworkManager/conf.d/r36-usbdev.conf' in nodes and b'interface-name:usb0' in rd('/etc/NetworkManager/conf.d/r36-usbdev.conf')
+        else:
+            okf = not any(p in nodes for p in list(UF) + [wl, '/etc/NetworkManager/conf.d/r36-usbdev.conf']) and flag is None
+        chk('BT15 usbdev option: script, three units, enabled link, NM unmanaged usb0 and the flag file r36-usbdev on BOOT %s' % ('are all present (usbdev image)' if USBDEV else 'are all ABSENT (not the usbdev image: production stays free of it)'), okf, str((flag, link(wl))))
+        dtb_txt = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', '/dev/stdin'], input=mt('mtype', '::rk3326-y3506.dtb') or b'', capture_output=True).stdout.decode()
+        i_ph = dtb_txt.find('u2phy_otg: otg-port {'); ph_st = (dtb_txt[i_ph:i_ph + 600].split('status = "')[1].split('"')[0]) if i_ph > 0 and 'status = "' in dtb_txt[i_ph:i_ph + 600] else None
+        if USBDEV:
+            sc = pay2('r36-usbdev'); su, sd, sm = (rd(p).decode() for p in ('/etc/systemd/system/r36-usbdev-sshd.service', '/etc/systemd/system/r36-usbdev-dhcp.service', '/etc/systemd/system/r36-usbdev.service'))
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix=".sh") as tmpf:
+                tmpf.write(sc); tmpf.flush(); syn = subprocess.run(["sh", "-n", tmpf.name], capture_output=True).returncode == 0
+            act = [l for l in rd('/etc/ssh/sshd_config').decode().split('\n') if l.strip() and not l.lstrip().startswith('#')]
+            lst = [l for l in su.split('\n') if 'ListenAddress' in l]
+            ok16 = syn and len(lst) == 1 and lst[0].split('ListenAddress=')[1].split()[0] == '10.55.0.1' and '0.0.0.0' not in su and su.count('ExecStart=/usr/sbin/sshd -D') == 1
+            ok16 = ok16 and not any(l.startswith(('ListenAddress', 'PasswordAuthentication', 'PermitRootLogin')) for l in act)
+            dq = sd.split('ExecStart=')[1].split('\n')[0].split()
+            ok16 = ok16 and all(x in dq for x in ('--interface=usb0', '--port=0', '--listen-address=10.55.0.1', '--except-interface=lo', '--conf-file=/dev/null', '--dhcp-option=option:router', '--dhcp-option=option:dns-server')) and any(x.startswith('--dhcp-range=10.55.0.2,10.55.0.2,') for x in dq)
+            ok16 = ok16 and 'After=basic.target' in sm and 'Before=' not in sm.replace('Before=shutdown.target', '') and 'Nice=10' in sm and 'WantedBy=multi-user.target' in sm and 'Type=simple' in sm and '10.55.0.1/24' in sc.decode()
+            chk('BT16 usbdev: script passes sh -n; sshd unit binds ListenAddress=10.55.0.1 only (sshd_config has no active ListenAddress/PasswordAuthentication/PermitRootLogin line); dnsmasq unit: usb0 only, port 0 (no DNS), range 10.55.0.2, no router/DNS option; r36-usbdev.service After=basic.target, Nice=10, no Before= (no boot delay)', ok16, str((syn, lst)))
+            keyp = '/home/ark/.ssh/authorized_keys'; sec = (b'$y$', b'$6$', b'$5$', b'$2b$', b'PRIVATE KEY', b'ssh-ed25519 ', b'ssh-rsa ', b'ecdsa-sha2')
+            leak = [p for p in UF if any(x in rd(p) for x in sec)]
+            ak_ok = True
+            if keyp in nodes:
+                ino, m, tr = nodes[keyp]; dm = nodes['/home/ark/.ssh'][1]; ak = rd(keyp)
+                ak_ok = m.mode & 0o7777 == 0o600 and m.uid == 1000 and m.gid == 1000 and dm.mode & 0o7777 == 0o700 and dm.uid == 1000 and ak.count(b'\n') == 1 and ak.startswith(b'ssh-') and b'PRIVATE' not in ak
+            priv = [p for p in nodes if p.startswith('/home/ark/.ssh/') and not p.endswith(('authorized_keys', 'known_hosts'))]
+            chk('BT17 usbdev: no password hash, key or secret text in the script and units; authorized_keys (if installed) = one public-key line, mode 600, uid/gid 1000 in a 700 dir, no private key under /home/ark/.ssh (key installed: %s)' % (keyp in nodes), not leak and ak_ok and not priv, str((leak, ak_ok, priv)))
+            chk('BT18 usbdev dtb: u2phy_otg (PHY of the OTG controller) status okay; usb20_otg keeps usb-role-switch and role-switch-default-mode host', ph_st == 'okay' and 'role-switch-default-mode = "host"' in dtb_txt and 'usb-role-switch;' in dtb_txt, str(ph_st))
+        else:
+            chk('BT18 production dtb keeps u2phy_otg disabled (only the usbdev image changes it)', ph_st == 'disabled', str(ph_st))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))

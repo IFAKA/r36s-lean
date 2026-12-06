@@ -1,0 +1,7 @@
+[Unit]
+Description=DHCP server on usb0 only (offers 10.55.0.2, no DNS, no router), started by r36-usbdev
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --interface=usb0 --bind-interfaces --except-interface=lo --listen-address=10.55.0.1 --dhcp-range=10.55.0.2,10.55.0.2,255.255.255.0,12h --dhcp-option=option:router --dhcp-option=option:dns-server --dhcp-authoritative --no-resolv --no-hosts --dhcp-leasefile=/run/r36-usbdev.leases --pid-file=
+Restart=on-failure
+RestartSec=2
