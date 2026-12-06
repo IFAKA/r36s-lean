@@ -1,0 +1,2 @@
+own board: regenerated dtb from stock 2601 vs shipped usbdev3 dtb: 1 line differs (otg-phy status okay vs disabled; fixed by --otg-phy)
+IDENTICAL_TO_SHIPPED

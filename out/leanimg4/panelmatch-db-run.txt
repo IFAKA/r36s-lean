@@ -1,0 +1,56 @@
+FAIL /tmp/dtbs/dtb/clone/G80C-MB V1.1-20250319 Panel 8/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/G80C-MB V1.1-20250319 Panel 9/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/G80CA-MB V1.2-20250422 Panel 8/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/G80CA-MB V1.2-20250422 Panel 9/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/G80CA-MB V1.2-20250423 Panel 8/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/G80CA-MB V1.2-20250423 Panel 9/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/G80CA-MB V1.3-20251212 Panel 8/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/R36S-V12 2023-08-18 Variant 1 Panel 3 A/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/R36S-V12 2023-08-18 Variant 1 Panel 8 A/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/R36S-V12 2023-08-18 Variant 2 Panel 1 A/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/R36S-V12 2023-08-18 Variant 2 Panel 1/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/R36S-V12 2023-08-18 Variant 3 Panel 3/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/clone/R36S-V12 2023-08-18 Variant 3 Panel A/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R36H-ProMax-V20 2025-11-18/rk3326-r45h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R36H-V20 2024-05-18/rk3326-r36h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R36H-V20 2024-05-18/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R36H-V21 2024-11-18/rk3326-r36h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R40PRO-MAX-V12 2025-09-18/rk3326-r46h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R45H-V11 2025-06-18/rk3326-r45h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R45H-V20 2025-11-18/rk3326-r45h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R45H-V22 2026-03-09/rk3326-r45h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R46H-V20 2025-09-09/rk3326-r46h-linux.dtb
+OK /tmp/dtbs/dtb/r36s/HL-R46H-V22 2026-03-12/rk3326-r46h-linux.dtb
+FAIL /tmp/dtbs/dtb/r36s/HL-R50H-V11 2026-03-31 2617/rk3326-r50h-linux.dtb
+FAIL /tmp/dtbs/dtb/r36s/HL-R50S-V30 2025-12-18/rk3326-r50s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-Plus-V20 2025-03-18 2551/rk3326-r36splus-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V12 2023-08-18 Panel 0/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V12 2023-08-18 Panel 4/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2503/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2529/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2537/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2544/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2547/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2550/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2551/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2552/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2602/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V21 2024-12-18 2604/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18 2534/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18 2535/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18 2545/rg351mp-kernel.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18 2545/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18 2548/rg351mp-kernel.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18 2548/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-V22 2024-12-18/rk3326-r36s-linux.dtb
+FAIL /tmp/dtbs/dtb/r36s/R36S-V30 2025-18-11 2603/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36S-Y02 2024-12-18/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/R36XX-V21 2024-12-18/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/r36s/RK3326-D3/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_V03_20241104/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_v03_20241210/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_V03_20250317/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_V04_20250529 2537/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_V04_20250529 2548/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_V05_20251215 2551/rk3326-r36s-linux.dtb
+OK /tmp/dtbs/dtb/soysauce/Y3506_V05_20251215 2601/rk3326-r36s-linux.dtb
