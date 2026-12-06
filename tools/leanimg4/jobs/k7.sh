@@ -147,6 +147,46 @@ mkdir -p /m/etc/systemd/system/batt_led.service.d
 printf '[Unit]\nDefaultDependencies=no\nBefore=basic.target\nConflicts=shutdown.target\nBefore=shutdown.target\n' > /m/etc/systemd/system/batt_led.service.d/early.conf
 chmod 644 /m/etc/systemd/system/batt_led.service.d/early.conf; chown 0:0 /m/etc/systemd/system/batt_led.service.d/early.conf
 echo "BATTLED-UNIT: $(grep -c '^ExecStart=/usr/local/bin/batt_life_warning.py' /m/etc/systemd/system/batt_led.service) $(grep -c '^User=' /m/etc/systemd/system/batt_led.service) $(ls -l /m/usr/local/bin/batt_life_warning.py | cut -c1-10)"
+# BOOTTIME-BEGIN (one source: build_boottime.py runs exactly this block on an existing image)
+# --- shorter power-on to menu (measured on the console: kernel 4.39 s + userspace 14.69 s; udev-trigger ends ~4.0 s, udev-settle ends 7.83 s, menu starts 8.58 s).
+# ROOT CAUSE of the wait: gpu-freq.service and cpu-governor.service (After+Requires) and gamma-persist.service (After+Wants) pull systemd-udev-settle.service, which is Before=sysinit.target,
+# so every boot waited 3.78 s for it. The three units only write sysfs / call gamma: they run later, after basic.target, in parallel with the menu.
+# A drop-in cannot remove it: an empty After=/Requires=/Wants= line does NOT reset a dependency list (tried in the VM, smoke: settle was still listed), so the three lines are deleted from the unit files in /etc/systemd/system.
+sed -i -E '/^(After|Requires|Wants)=systemd-udev-settle\.service$/d' /m/etc/systemd/system/gpu-freq.service /m/etc/systemd/system/cpu-governor.service /m/etc/systemd/system/gamma-persist.service
+echo "NOSETTLE: $(grep -c settle /m/etc/systemd/system/gpu-freq.service /m/etc/systemd/system/cpu-governor.service /m/etc/systemd/system/gamma-persist.service | tr '\n' ' ')"
+# gpu-freq writes devfreq/ff400000.gpu/max_freq: it waits up to 5 s for that node (it exists once mali_kbase is loaded), then goes on either way (the front end sets the GPU clock again itself). gamma waits for /dev/dri/card0 the same way.
+mkdir -p /m/etc/systemd/system/gpu-freq.service.d /m/etc/systemd/system/gamma-persist.service.d /m/etc/systemd/system/emulationstation.service.d /m/etc/systemd/system/recovery-check.service.d /m/etc/systemd/system/r36-hpatt.service.d
+cat > /m/etc/systemd/system/gpu-freq.service.d/wait.conf <<'EOT'
+[Service]
+ExecStartPre=-/bin/sh -c 'n=0; while [ ! -e /sys/class/devfreq/ff400000.gpu/max_freq ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done; exit 0'
+EOT
+cat > /m/etc/systemd/system/gamma-persist.service.d/wait.conf <<'EOT'
+[Service]
+ExecStartPre=-/bin/sh -c 'n=0; while [ ! -e /dev/dri/card0 ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done; exit 0'
+EOT
+# The menu (emulationstation.service, runs r36-frontend.sh as ark) starts as soon as what it needs exists, not after basic.target:
+# modules loaded (mali_kbase, joypad: systemd-modules-load), cold-plug events issued (udev-trigger), /tmp, /roms and the Tools bind mount, the recovery check and the headphone anti-pop stage (both before it).
+# It does NOT wait for /roms2 (nofail card 2) or local-fs.target. r36-frontend.sh waits up to 8 s for /dev/dri/card0, /dev/mali0 and the joypad (wait_devices) because udev-settle no longer guarantees them.
+# recovery-check and r36-hpatt need DefaultDependencies=no too: their defaults (After=basic.target) would pull basic.target back into the menu's chain.
+cat > /m/etc/systemd/system/emulationstation.service.d/early.conf <<'EOT'
+[Unit]
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+Wants=recovery-check.service r36-hpatt.service roms.mount opt-system-Tools.mount
+After=systemd-udev-trigger.service systemd-modules-load.service systemd-sysctl.service systemd-tmpfiles-setup.service tmp.mount roms.mount opt-system-Tools.mount recovery-check.service r36-hpatt.service firstboot.service
+EOT
+printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target\nBefore=emulationstation.service\n' > /m/etc/systemd/system/recovery-check.service.d/early.conf
+printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdown.target\nBefore=emulationstation.service\n' > /m/etc/systemd/system/r36-hpatt.service.d/early.conf
+for f in gpu-freq gamma-persist; do chmod 644 /m/etc/systemd/system/$f.service.d/wait.conf; chown 0:0 /m/etc/systemd/system/$f.service.d/wait.conf; done
+for f in emulationstation recovery-check r36-hpatt; do chmod 644 /m/etc/systemd/system/$f.service.d/early.conf; chown 0:0 /m/etc/systemd/system/$f.service.d/early.conf; done
+chmod 755 /m/etc/systemd/system/*.service.d; chown 0:0 /m/etc/systemd/system/*.service.d
+# tmp.mount (After=swap.target) -> zram_autostart.service (Before=swap.target, default deps = after basic.target) -> sysinit/udev-settle: the menu waits for tmp.mount, so that chain would pull basic.target back in front of the menu.
+# /etc copy of tmp.mount without After=swap.target (a tmpfs does not need swap). Everything else is the same.
+sed '/^After=swap\.target$/d' /m/usr/lib/systemd/system/tmp.mount > /m/etc/systemd/system/tmp.mount; chmod 644 /m/etc/systemd/system/tmp.mount; chown 0:0 /m/etc/systemd/system/tmp.mount
+echo "TMPMOUNT: $(grep -c swap /m/etc/systemd/system/tmp.mount) $(grep -c '^Where=/tmp' /m/etc/systemd/system/tmp.mount)"
+echo "BOOTTIME: $(cat/m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf | wc -l) lines"
+# BOOTTIME-END
 wget -q -O /tmp/rec.sh $H/x/r36-recovery.sh && cat /tmp/rec.sh > /m/usr/local/bin/r36-recovery.sh && echo RECOVERY-OK
 rm -f /m/etc/systemd/system/fix-power-led.service /m/etc/systemd/system/multi-user.target.wants/fix-power-led.service /m/usr/local/bin/fix_power_led
 printf 'ACTION=="add", SUBSYSTEM=="leds", KERNEL=="r36:*", RUN+="/bin/chmod 0666 /sys%%p/brightness"\n' > /m/etc/udev/rules.d/62-r36-led.rules
