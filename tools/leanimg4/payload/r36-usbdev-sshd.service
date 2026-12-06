@@ -1,0 +1,13 @@
+[Unit]
+Description=sshd on the USB link only (10.55.0.1), started by r36-usbdev
+ConditionPathExists=!/etc/ssh/sshd_not_to_be_run
+
+[Service]
+ExecStartPre=/usr/sbin/sshd -t
+ExecStart=/usr/sbin/sshd -D -o ListenAddress=10.55.0.1 -o PidFile=none
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=255
+RuntimeDirectory=sshd
+RuntimeDirectoryMode=0755
+KillMode=process

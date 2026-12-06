@@ -1,5 +1,6 @@
 """Build the R36S 7.x dtb from the ROCKNIX r36s dtb with our five edits.
-usage: python3 -I mkdtb7.py ROCKNIX_R36S.dtb STOCK_4.4.dtb OUT.dtb [OUT_PANEL_TXT]
+usage: python3 -I mkdtb7.py [--otg-phy] ROCKNIX_R36S.dtb STOCK_4.4.dtb OUT.dtb [OUT_PANEL_TXT]
+  --otg-phy: extra edit for the usbdev image only (u2phy_otg okay, see main())
 Edits (all in the dts, the place where each board number lives):
  1 bake the stock panel (generic-dsi panel_description) into dsi panel@0 (our u-boot has no 'fdt apply')
  2 delete CPU opp-1416000000 turbo node (cap stays 1296 MHz)
@@ -106,6 +107,11 @@ def panel_desc(stock):
     return acc, notes
 
 def main():
+    # --otg-phy (usbdev image only): u2phy_otg (otg-port of the USB2 PHY, the PHY of the OTG controller usb@ff300000) status okay.
+    # It is "disabled" in the ROCKNIX dtb, in the stock 4.4 dtb and in our normal output alike (dtc proof in the commit message), so the production dtb is unchanged;
+    # a disabled PHY makes the kernel's phy_get() return -ENODEV, dwc2 then runs with no PHY (no phy init/power_on), which is not a safe base for device mode.
+    otg_phy = '--otg-phy' in sys.argv
+    if otg_phy: sys.argv.remove('--otg-phy')
     rk, stock, out = sys.argv[1:4]
     dts = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', rk], capture_output=True, text=True).stdout
     acc, notes = panel_desc(stock)
@@ -281,6 +287,10 @@ def main():
     ph = re.search(r'phandle = <(0x[0-9a-f]+)>', m.group(1)).group(1)
     dts = dts[:m.start(1)] + m.group(1).replace('\t\t\t\t\tregulator-boot-on;\n', '') + dts[m.end(1):]
     k = dts.rindex('};'); dts = dts[:k] + '\totg-vbus-ctl {\n\t\tcompatible = "regulator-output";\n\t\tvout-supply = <%s>;\n\t};\n' % ph + dts[k:]
+    if otg_phy:
+        i = dts.index('u2phy_otg: otg-port {'); j = dts.index('};', i)
+        assert dts[i:j].count('status = "disabled";') == 1
+        dts = dts[:i] + dts[i:j].replace('status = "disabled";', 'status = "okay";') + dts[j:]
     open(out + '.dts', 'w').write(dts)
     r = subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', out, out + '.dts'], capture_output=True, text=True)
     if r.returncode: print(r.stderr); sys.exit(1)

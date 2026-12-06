@@ -49,7 +49,7 @@ c boot-ran-recovery=$([ -e /boot/recovery.ran ] && echo yes || echo no)
 c es-active=$(systemctl is-active emulationstation) es-mainpid=$(systemctl show emulationstation -p MainPID --value) es-cgroup=$(systemctl show emulationstation -p ControlGroup --value)
 cg=/sys/fs/cgroup$(systemctl show emulationstation -p ControlGroup --value)
 c es-cgroup-procs=$(for p in $(cat $cg/cgroup.procs 2>/dev/null); do echo -n "$p:$(cat /proc/$p/comm 2>/dev/null) "; done)
-for u in tmp.mount roms.mount opt-system-Tools.mount boot.mount recovery-check.service r36-hpatt.service systemd-modules-load.service r36-early-audio.service NetworkManager.service ssh.service; do c unit $u $(systemctl is-active $u 2>&1 | head -1) result=$(systemctl show $u -p Result --value 2>&1 | head -1)"/"cond=$(systemctl show $u -p ConditionResult --value 2>&1 | head -1); done
+for u in tmp.mount roms.mount opt-system-Tools.mount boot.mount recovery-check.service r36-hpatt.service systemd-modules-load.service r36-early-audio.service NetworkManager.service ssh.service r36-usbdev.service; do c unit $u $(systemctl is-active $u 2>&1 | head -1) result=$(systemctl show $u -p Result --value 2>&1 | head -1)"/"cond=$(systemctl show $u -p ConditionResult --value 2>&1 | head -1); done
 for m in /tmp /roms /opt/system/Tools /boot; do c mount $m $(findmnt -no SOURCE,FSTYPE $m 2>&1 | head -1); done
 c tmp-has-stub=$([ -e /tmp/stub.log ] && echo yes || echo no) tmp-has-frontend-log=$([ -e /tmp/r36-frontend.log ] && echo yes || echo no)
 c failed-units=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')
@@ -86,7 +86,7 @@ def roms_img():
         subprocess.run(['mmd', '-i', p, '::tools'], check=True, env=ENV)
     return p
 
-def prep(img, name, variant='ok'):
+def prep(img, name, variant='ok', extra=None):   # extra = (shell text run in the scratch clone, mounted on /r; {route: callable}) for tests with more test-only files (usbdevtest.py)
     os.makedirs(VT, exist_ok=True)
     scr = os.path.join(VT, 'scratch-%s.img' % name)
     if os.path.exists(scr): os.remove(scr)
@@ -116,6 +116,7 @@ def prep(img, name, variant='ok'):
         else:
             job += 'wget -q -O /r/usr/local/sbin/r36-fastinit-main $H/mainv && chmod 755 /r/usr/local/sbin/r36-fastinit-main\n'
             routes['/mainv'] = lambda w: w.write(VARIANTS[variant])
+    if extra: job += extra[0]; routes.update(extra[1])
     job += 'sync; umount /r; echo PREP-OK\n'
     log = os.path.join(VT, 'prep-%s.log' % name)
     rc = vmrun.run_job(VMDIR, job, disks=[(scr, P2, P2SZ)], routes=routes, log=log, timeout=600)
