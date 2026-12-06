@@ -1,0 +1,4 @@
+u-boot probe on the console, 2026-12-06 (boot.ini.probe, buttons idle, nothing held)
+files written by u-boot on BOOT: pd0f pd10f pd14f pd7f pd8f pd9f pova pran 
+kernel sees /proc/device-tree/chosen/r36-overlay-test = applied
+pins: d0=R1 d7=UP d8=DOWN d9=RIGHT d10=LEFT d14=A (gpio3 pin n, from the console dt); name rule dN = gpio3 pin N from Batocera boot.ini (c22 = gpio2 22 headphone)

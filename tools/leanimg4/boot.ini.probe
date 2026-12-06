@@ -1,0 +1,33 @@
+odroidgoa-uboot-config
+
+# leanimg4: Linux 7.1.2 only. One path, no flag files, no 4.4 files on this card.
+# initrd (no-udev one, built by mkinitrd7.py --no-udev) + init=/sbin/r36-fastinit: the first program after the initrd is /sbin/r36-fastinit, which starts the menu and then systemd.
+# The no-initrd boot (no `initrd` load, `booti ... -`) FAILS on the real console: black screen, btrfs root never written, 3 flashes, same with init= removed and with rootwait removed.
+# Cause of that failure: NOT CHECKED (mmc, btrfs and vfat are built into the kernel). Do not remove the initrd again until it is found.
+# Measured on the console (2026-12-06, first boot after flash, kernel start = 0 s): menu process at 4.08-4.13 s (old boot 12.96 s).
+# Rollback to the old boot: delete ` init=/sbin/r36-fastinit` on the setenv line. Rollback to the first initrd: load `initrd.stock` instead of `initrd` (both files stay on BOOT).
+# Boot files: boot.scr + extlinux/extlinux.conf (ROCKNIX loader path) and this boot.ini, same load. Recovery: re-flash leanimg3 (4.4).
+setenv bootargs "root=/dev/mmcblk0p2 rootwait rw net.ifnames=0 fbcon=rotate:0 console=ttyS2,1500000 console=tty0 consoleblank=0 vt.global_cursor_default=0 loglevel=3 snd_soc_core.pmdown_time=0 init=/sbin/r36-fastinit"
+
+load mmc 1:1 0x09000000 Image
+load mmc 1:1 0x0c000000 initrd
+load mmc 1:1 0x08000000 rk3326-y3506.dtb
+
+# --- probe (2026-12-06): which buttons read true at idle, does fdt apply work. Result = empty files on BOOT named pXXY (Y t=true f=false).
+if gpio input d0; then fatwrite mmc 1:1 0x02000000 pd0t 4; else fatwrite mmc 1:1 0x02000000 pd0f 4; fi
+if gpio input d7; then fatwrite mmc 1:1 0x02000000 pd7t 4; else fatwrite mmc 1:1 0x02000000 pd7f 4; fi
+if gpio input d8; then fatwrite mmc 1:1 0x02000000 pd8t 4; else fatwrite mmc 1:1 0x02000000 pd8f 4; fi
+if gpio input d9; then fatwrite mmc 1:1 0x02000000 pd9t 4; else fatwrite mmc 1:1 0x02000000 pd9f 4; fi
+if gpio input d10; then fatwrite mmc 1:1 0x02000000 pd10t 4; else fatwrite mmc 1:1 0x02000000 pd10f 4; fi
+if gpio input d14; then fatwrite mmc 1:1 0x02000000 pd14t 4; else fatwrite mmc 1:1 0x02000000 pd14f 4; fi
+if load mmc 1:1 0x01e00000 overlays/test.dtbo; then
+  fdt addr 0x08000000
+  fdt resize 8192
+  fdt apply 0x01e00000
+  fatwrite mmc 1:1 0x02000000 pova 4
+else
+  fatwrite mmc 1:1 0x02000000 pnov 4
+fi
+fatwrite mmc 1:1 0x02000000 pran 4
+
+booti 0x09000000 0x0c000000 0x08000000
