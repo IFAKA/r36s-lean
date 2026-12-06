@@ -1,0 +1,88 @@
+PASS R01 junk dropped (prefixes and globs absent) ([])
+PASS R01b every kept file present with the planned size (115590 files) ([])
+PASS R02 retroarch32 cheats+assets are symlinks to retroarch
+PASS R03 firstboot off, post-firstboot fstab
+PASS R04 growfs unit installed and enabled
+PASS R05 journald volatile 2M, no persistent journal
+PASS R06a menu binary equals build (ELF, executable), reached through /opt/r36menu/r36menu-v1
+PASS R07 R36 Tools system in es_systems.cfg (balanced) + Services.sh
+PASS R08 off at boot: remote-autostart, NetworkManager, wpa_supplicant, wifi_monitor, es-status-daemon, apt/dpkg/e2scrub/xfs timers (set())
+PASS R09 Wi-Fi udev rule
+PASS R10 marker /etc/r36-leanos
+PASS R11 kept at boot: keys, sound, battery, governors, ES unit ([])
+PASS R12 menu libs on the OS (libSDL2, libGLESv2)
+PASS F01 btrfs features safe for kernel 4.4 (compat_ro=0, incompat subset of 0x361, crc32c) (incompat=0x361 compat_ro=0x0)
+PASS F02 data is zlib-compressed (extents sampled) (15466 zlib extents in sample)
+PASS F03 btrfs check --readonly clean (run in the build VM)
+PASS F04 image size matches manifest (3.42 GB)
+PASS N01a no ES binary copy, resources, themes or backups in the image (['/usr/bin/emulationstation/emulationstation', '/usr/bin/emulationstation/emulationstation.sh'])
+PASS N01b ES settings/systems/hooks kept (es_systems.cfg, es_input.cfg, es_settings.cfg, game-start, game-end)
+PASS N02a /usr/bin/emulationstation/emulationstation is our menu (sha1 equals build, ELF aarch64, mode 755) (1cc6724e641948427e8a0c5f7ae21ba789ba6256)
+PASS N02b /opt/r36menu/r36menu-v1 is a link to it (Update Menu.sh keeps working)
+PASS N02c emulationstation.sh is the compat wrapper that execs the menu
+PASS N03 unit still named emulationstation.service, ExecStart=r36-frontend.sh, User=ark; ogage/boot_volume/recovery-check still reference it ([])
+PASS N04 nothing starts ES: no emulationstation.sh / ES ExecStart / R36_USE_ES in /etc/systemd, /usr/lib/systemd, /usr/local/bin
+PASS N05 supervisor and recovery script present, executable, equal to payload, bash -n clean, supervisor has no ES fallback
+PASS N06 es_systems.cfg: first program of every command exists in the image (only the 2 launchers the stock image lacks may be missing) (missing: ['/usr/local/bin/dragon.sh', 'love.sh']; stock lacks them too)
+PASS N07 ES-restart compat: killall/pkill/pgrep/pidof, evtest, dialog, gptokeyb, buttonmon, finish.sh, volume-resume-fix exist ([])
+PASS N08 'Restore dArkOSen.sh' no longer copies the ES binary; no theme tool (Theme Patcher, ThemeMaster, ThemeGallery) in the image ([])
+PASS N09 (leanimg3) image is not larger than leanimg2 (the first lean image is not in this lane) (3424649216 vs 3424649216 bytes (+0 MB))
+PASS U01 Debian 13.8 (/etc/debian_version) (13.8)
+PASS U01b upgraded libc6 2.41-12+deb13u5 in dpkg status
+PASS U02 SDL2 2.32.10 with KMSDRM, soname chain intact (libSDL2-2.0.so.0 -> libSDL2.so -> 2.32.10)
+PASS U03 wpa_supplicant 2.12 (+ wpa_cli, wpa_passphrase), ELF aarch64, mode 755 (v2.12)
+PASS U04 ScummVM standalone 2026.4.0
+PASS U05 OpenBOR 4.0 build 7533 at /opt/OpenBor/OpenBOR and 3.0 build 7142 kept as OpenBOR.3.0
+PASS U06 every updated libretro core equals the buildbot file (99 cores; 3 kept old: ['emuscv_libretro.so', 'picodrive_libretro.so', 'vbam_libretro.so']) ([])
+PASS U07 r36-frontend.sh appends the menu log (>> /roms/r36menu-boot.log)
+PASS U08 libmali libs (libgbm, libEGL, libGLESv2, both arches) and the dArkOS-edited config files are byte-identical to leanimg2 ([])
+PASS R01c (leanimg3) node set differs from leanimg2 only by explained paths: 520 added, 788 removed (versioned .so files of upgraded libs, dangling man alternatives, ca-certificates, dpkg lock/old files, OpenBOR.3.0) ([])
+PASS K13 speaker path: the rk817 Playback Mux stays at the kernel default HP (amp is fed from HPOL/HPOR): boot_volume.sh does not set it, no r36-hpmux service or script
+PASS L02 front end script and recovery script equal the payload and turn LED A off (menu up) / on (shut down, reboot) and LED B off in the menu unless battery at or below 20 percent and not charging
+PASS L03 r36-led-on.service (DefaultDependencies=no, Before=shutdown.target, writes 1 to r36:status) linked from poweroff, reboot and halt .target.wants
+PASS L04 batt_life_warning.py equals the payload, uses /sys/class/leds/r36:power/brightness, LED off above 20 percent, solid at 16-20, blinking at 15 or less (cap <= 15), off while charging (Charging, status), no gpio77; batt_led.service runs ExecStart=/usr/local/bin/batt_life_warning.py as root with the early drop-in (DefaultDependencies=no, Before=basic.target); fix-power-led unit, link and script removed; batt_led.service still enabled
+PASS L06 /etc/r36-build-id holds menu_sha1 equal to the installed menu, built date and commit; front end writes boot-<N>.txt evidence (build id, mount state, write test, audio samples at 30 s, 60 s, after every menu start) without opening the PCM
+PASS L07 speaker beep hunt: menu sound is ON by default, opt-out file r36-sound-off (no "off by default" string); evidence also logs lights, gpio debugfs, regulators, asoc and regmap listings; r36-audio-dump.sh equals payload and dumps amixer contents, dapm, regmap, dmesg; r36-early-audio.service runs it at sysinit and is enabled; evidence() samples 5 s and 15 s, includes the early file
+PASS L05 udev rule makes r36:* brightness writable (the menu runs as ark)
+PASS P01 351mp.service: no fix_power_led (file is gone), every ExecStart has the - prefix, checkbrightonboot and fixvolume.sh still run (['ExecStart=-/usr/local/bin/checkbrightonboot', 'ExecStart=-/usr/local/bin/fixvolume.sh'])
+PASS P02 dmc-governor.service and its link gone (no dmc node in the dtb); gpu-freq.service ends with exit 0 so a missing node is not a failure
+PASS P03 4.4-only tools removed (Change LED, .green/.red, dtb patchers, OTG_fix: they use gpio77 or edit the 4.4 stock dtbs in /boot); auto_suspend.py reads /sys/class/power_supply/battery/status ([])
+PASS P04 USB Network Mode.sh uses configfs gadget functions (no modprobe/rmmod g_ether), sources r36-usbgadget.sh (equals payload, ecm function, bash -n clean); the kernel has libcomposite, u_ether, usb_f_ecm, configfs, dwc2 built in (modules.builtin)
+PASS U06b original (leanimg2) cores kept for vbam, picodrive (aarch64 and armhf) and emuscv: file sha256 equals the old file, ELF (buildbot builds: VBA-M 2.2.3, PicoDrive differ; emuscv has an undefined symbol) ([])
+PASS U09 apt upgrade brought back none of the dropped dev/doc files (include, doc, man, qemu, .a, apt lists/cache) ([])
+PASS K01 layout unchanged: p1 start 32768, p2 start 237568, p2 length 6451200 sectors, image size = leanimg3 ([(32768, 204800), (237568, 6451200)])
+PASS K02 BOOT Image, initrd, rk3326-y3506.dtb equal the kernel set (sha256) and boot.ini equals tools/leanimg4/boot.ini (Image cf5987ffa1eb initrd ca9cfbcffdd8 dtb 94aaf6585600)
+PASS L01 dtb: LED A r36:status default-state on + retain-state-shutdown, LED B r36:power, no heartbeat trigger
+PASS L06 menu binary equals tools/r36menu/out/r36menu-v1 and writes the status LED (string r36:status/brightness)
+PASS K03 BOOT holds only: Image boot.ini boot.scr extlinux initrd initrd.stock logo.bmp r36-fastinit-trace r36-usbdev rk-kernel.dtb rk3326-anbernic-rg351v.dtb rk3326-gameconsole-r33s.dtb rk3326-gameforce-chi.dtb rk3326-magicx-xu10.dtb rk3326-odroidgo2-linux-v11.dtb rk3326-odroidgo2-linux.dtb rk3326-odroidgo3-linux.dtb rk3326-y3506-host.dtb rk3326-y3506.dtb (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/) (['extlinux', 'extlinux/'])
+PASS K04 BOOT free space > 5 MB (57 828 864 bytes free)
+PASS K05 ROCKNIX loader at sector 64 equals the staged loader, names logo.bmp, boot.ini, boot.scr and the 8 hardware dtbs; those 8 files equal the stock dtb; extlinux.conf boots Image/initrd/y3506 dtb from mmcblk0p2 ((True, True, True, True))
+PASS BT01 udev-settle cut: gpu-freq, cpu-governor and gamma-persist no longer mention systemd-udev-settle (empty After=/Requires= in a drop-in does not reset a list: proven in the VM smoke), still have their ExecStart; gpu-freq waits up to 5 s for devfreq ff400000.gpu/max_freq and exits 0 and keeps its "; exit 0" ExecStart; gamma waits for /dev/dri/card0; no leftover nosettle.conf ({'gpu-freq': '[Unit]\nDescription=Set GPU max frequency at boot\n\n[Service]\nType=oneshot\nTimeoutStartSec=10\nNoNewPrivileges=no\nExecStart=/bin/bash -c \'source /etc/gpu-settings.conf 2>/dev/null || exit 0; echo userspace > "/sys/class/devfreq/ff400000.gpu/governor" 2>/dev/null; [ -w "/sys/class/)
+PASS BT02 emulationstation.service.d/early.conf: DefaultDependencies=no, Conflicts+Before shutdown.target, Wants recovery-check, r36-hpatt, roms.mount; After udev-trigger, modules-load, tmp/roms mounts, recovery-check, r36-hpatt, firstboot; no settle, basic.target, local-fs.target or roms2 in it ([Unit] | DefaultDependencies=no | Conflicts=shutdown.target | Before=shutdown.target | Wants=recovery-check.service r36-hpatt.service roms.mount opt-system-Tools.mount | After=systemd-udev-trigger.service systemd-modules-load.service systemd-sysctl.service systemd-tmpfiles-setup.service tmp.mount roms.mount opt-system-Tools.mount recovery-check.service r36-hpatt.service firstboot.service | )
+PASS BT03 recovery-check and r36-hpatt drop-ins: DefaultDependencies=no (their default After=basic.target would pull basic.target back in front of the menu) and Before=emulationstation.service; recovery-check keeps RequiresMountsFor=/boot, After=boot.mount; hpatt still enabled in multi-user.target (['[Unit]', 'DefaultDependencies=no', 'Conflicts=shutdown.target', 'Before=shutdown.target', 'Before=emulationstation.service', 'ConditionPathExists=!/run/r36-fastinit/recovery', '', '[Unit]', 'Default)
+PASS BT04 r36-frontend.sh: wait_devices() (0.1 s poll, 8 s max, /dev/dri/card0, writable /dev/mali0, joypad event node, logs the time, continues on timeout, R36_DEVWAIT=0 skips) runs before Test_Button_B and the main loop; smoke tests pass R36_DEVWAIT=0
+PASS BT05 quiet kernel: loglevel=3 (not 7) in boot.ini and extlinux/extlinux.conf, console=ttyS2,1500000 and console=tty0 kept (dmesg keeps every message)
+PASS BT06 /etc/systemd/system/tmp.mount: copy of the stock unit without After=swap.target (that edge pulled zram_autostart, so basic.target, in front of the menu); still mounts tmpfs on /tmp (['#  SPDX-License-Identifier: LGPL-2.1-or-later', '#', '#  This file is part of systemd.', '#', '#  systemd is free software; you can redistribute it and/or modify it', '#  under the terms of the GNU )
+PASS BT07 initrd on BOOT (no-udev): header and data crc ok, LZO decodes, cpio has no scripts/init-top/udev, init-top/ORDER does not name udev, init-bottom/udev only moves /dev (mount -n -o move /dev ${rootmnt}/dev, no udevadm), every script in every ORDER file exists, all other entries byte-identical to initrd.stock, /init present ((True, True, True, True))
+PASS BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256); boot.ini (load/booti lines, comments ignored) and extlinux.conf load exactly `initrd` (no initrd.stock named); new initrd not larger than the old one ((9572433, 9572811))
+PASS BT09 initrd + init=: boot.ini loads Image, `initrd` at 0x0c000000 and the dtb (3 loads) and `booti 0x09000000 0x0c000000 0x08000000` (a `-` initrd is FORBIDDEN: the no-initrd boot fails on the real console); extlinux.conf has exactly one `INITRD /initrd` between LINUX and FDT; both command lines carry init=/sbin/r36-fastinit exactly once (and still root=/dev/mmcblk0p2, rootwait, loglevel=3) (['booti 0x09000000 0x0c000000 0x08000000'])
+PASS BT10 /usr/sbin/r36-fastinit (reached as /sbin/r36-fastinit), /usr/local/sbin/r36-fastinit-main and /usr/local/bin/r36-es-adopt exist, are executable (755, regular files) and equal tools/leanimg4/payload; /sbin -> usr/sbin; the wrapper runs the main script under a time limit and then execs /usr/lib/systemd/systemd (which exists) (([], 'usr/sbin'))
+PASS BT11 recovery-check and r36-hpatt skip themselves when r36-fastinit already did the work (ConditionPathExists=!/run/r36-fastinit/recovery, /hpatt); emulationstation.service.d/adopt.conf: ExecStartPre=-+ r36-es-adopt move, ExecStart reset and = r36-es-adopt run (['[Service]', 'ExecStartPre=-+/usr/local/bin/r36-es-adopt move', 'ExecStart=', 'ExecStart=/usr/local/bin/r36-es-adopt run', ''])
+PASS BT12 /usr/local/bin/r36-frontend.sh equals the payload (waits for systemd before its systemctl calls in evidence()), and r36-fastinit-main starts exactly that file as user ark
+PASS BT13 early menu has device permissions: 50-udev-default.rules (input, video groups) and 60-mali-k7.rules (mali0 0666) exist; r36-fastinit-main starts udevd BEFORE the modules, triggers drm/input/misc/dma_heap/graphics, waits (3 s) until card0, joypad and mali0 are usable by ark BEFORE the menu, stops the early udevd BEFORE `done`; the wrapper limit is 30 s (no timeout 120), recovery.sh runs outside it, a left-over udevd is stopped; failed menu start dumps to /roms/r36-debug/fastinit-N.txt ((9006, 9645, 9719, 12302, 13052, 13533, 13976))
+PASS BT14 boot trace: r36-fastinit-tr writes screen (tty1), kernel log and /boot/fastinit-trace.txt only when BOOT holds r36-fastinit-trace; wrapper probes before main and closes BOOT before systemd; main traces every step; dumps at 25 s and 60 s; marker present (trace image: required) ((True, True))
+PASS BT15 usbdev option: script, three units, enabled link, NM unmanaged usb0 and the flag file r36-usbdev on BOOT are all present (usbdev image) ((b'', '../r36-usbdev.service'))
+PASS BT16 usbdev: script passes sh -n; sshd unit binds ListenAddress=10.55.0.1 only (sshd_config has no active ListenAddress/PasswordAuthentication/PermitRootLogin line); dnsmasq unit: usb0 only, port 0 (no DNS), range 10.55.0.2, no router/DNS option; r36-usbdev.service After=basic.target, Nice=10, no Before= (no boot delay) ((True, ['ExecStart=/usr/sbin/sshd -D -o ListenAddress=10.55.0.1 -o PidFile=none']))
+PASS BT17 usbdev: no password hash, key or secret text in the script and units; authorized_keys (if installed) = one public-key line, mode 600, uid/gid 1000 in a 700 dir, no private key under /home/ark/.ssh (key installed: False) (([], True, []))
+PASS BT18 usbdev dtb: u2phy_otg (PHY of the OTG controller) status okay; usb20_otg keeps usb-role-switch and role-switch-default-mode host (usbdev3: peripheral) (okay)
+PASS BT19 card 2 early: r36-fastinit-main starts the /roms2 job after /roms and before the device wait, joins it before the menu supervisor only (node polled at most 1 s, label ROMS checked with blkid, same options as fstab), writes /run/r36-fastinit/roms2; the rescan unit (late card) skips itself then and matches the menu by command line (pkill -f, not -x: the 16-letter name is cut to 15 by the kernel); fstab, udev rule and enabled link unchanged ((11632, 12302, 12723, 13052))
+PASS BT20 usbdev2: trace dumps at 25/60/120 s each include a USB snapshot (interrupts, udc state/soft_connect, role, GRF phy regs, dwc2 debugfs, regulators, usb0); r36-usbdev retries (host then device) on a cable event for at most 120 s; script and helper equal the payload; marker on BOOT; default dtb dr_mode otg, spare rk3326-y3506-peri.dtb dr_mode peripheral (True)
+PASS BT21 usbdev3: r36-usbdev has the bounded phy_sus keeper (write 0xffff0000 to GRF 0xff2c0100 every 0.2 s while it is not 0, devmem or python3 mmap, flag word nokeep turns it off, stopped by `stop`), r36-fastinit-tr has usbgrf (GRF lines every 5 s for 150 s); busybox has devmem, python3 present; script and helper equal the payload and pass sh -n; default dtb = peripheral (dr_mode peripheral, default role peripheral), host dtb kept as rk3326-y3506-host.dtb (otg, default role host) (True)
+PASS K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left (['7.1.2'])
+PASS K07 all 323 files of modules/7.1.2 present and byte-equal to the kernel set (incl. mali_kbase.ko, rocknix joypad, modules.dep/alias) ([])
+PASS K08 modules.dep lists mali_kbase and the joypad modules; /etc/modules-load.d/k7.conf loads them; udev rule opens /dev/mali0
+PASS K09 all 98 firmware files of the kernel set present and byte-equal ([])
+PASS K10 libmali g29p1 (equal to the kernel set) + CPU librga (equal to out/leanimg4/rga) in /usr/lib/{aarch64-linux-gnu,arm-linux-gnueabihf}, links libEGL/libgbm/libGLESv2/libmali.so.1 -> libMali.so -> old name -> libmali.so.1.10.0, no r13p0 string ([])
+PASS K11 no k7-switch / k7-log units or links, no run7.sh, no k7-switch.sh, no /usr/lib/mali7 bind-mount copy ([])
+PASS K12 GL/EGL/GBM/RGA symbols: every symbol an ELF (retroarch, SDL2, PPSSPP, cores, ... both arches) took from old libmali/librga is defined by g29p1 + stub. aarch64: 3174 ELF files scanned, 54 use symbols of the old libmali/librga, 270 distinct symbols needed, 0 missing from g29p1+stub (old stack defines 1304, new 2571) | armhf: 731 ELF files scanned, 12 use symbols of the old libmali/librga, 202 distinct symbols needed, 0 missing from g29p1+stub (old stack defines 1304, new 2431)
+verify: 0 FAIL

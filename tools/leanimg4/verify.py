@@ -14,10 +14,11 @@ V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
 USBDEV = os.path.basename(img).startswith(('leanimg4-usbdev', 'leanimg4-roms2'))   # option image: console over the OTG USB-C cable (BT15-BT18); every other image must have none of it
 FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev', 'leanimg4-roms2'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
-ROMS2 = os.path.basename(img).startswith(('leanimg4-roms2', 'leanimg4-usbdev2'))   # card 2 mounted early by r36-fastinit-main + working rescan unit (BT19)
+ROMS2 = os.path.basename(img).startswith(('leanimg4-roms2', 'leanimg4-usbdev2', 'leanimg4-usbdev3'))   # card 2 mounted early by r36-fastinit-main + working rescan unit (BT19)
 INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace', 'leanimg4-usbdev', 'leanimg4-roms2'))
-USB2 = os.path.basename(img).startswith('leanimg4-usbdev2')   # usbdev2 = usbdev + USB diagnostics + trace marker + spare peripheral dtb (BT20)
-TRACE = os.path.basename(img).startswith(('leanimg4-trace', 'leanimg4-usbdev2'))   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
+USB3 = os.path.basename(img).startswith('leanimg4-usbdev3')   # usbdev3 = usbdev2 + PHY keeper in r36-usbdev, peripheral dtb as the default dtb (BT21)
+USB2 = os.path.basename(img).startswith(('leanimg4-usbdev2', 'leanimg4-usbdev3'))   # usbdev2 = usbdev + USB diagnostics + trace marker + spare peripheral dtb (BT20)
+TRACE = os.path.basename(img).startswith(('leanimg4-trace', 'leanimg4-usbdev2', 'leanimg4-usbdev3'))   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
 # (INI above: no-udev initrd on BOOT, old one kept as initrd.stock)
 BIS = os.path.basename(img).startswith('leanimg4-bisect')   # diagnostic variant: bisect service, frontend not started at boot
 man = json.load(gzip.open(os.path.join(d, 'manifest2.json.gz' if NOES else 'manifest.json.gz'), 'rt'))
@@ -214,7 +215,7 @@ if V4:
     # K02 BOOT: new kernel files equal the staged files
     bsha = {n: mt('mtype', '::' + n) for n in ('Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini')}
     if INI: bsha['initrd'] = mt('mtype', '::initrd.stock')   # K02 compares the kernel-set initrd.7 with the OLD initrd, BT07 checks the new one
-    want = {'Image': CARD + '/Image.7', 'initrd': CARD + '/initrd.7', 'rk3326-y3506.dtb': (os.path.join(d, 'usbdev/rk3326-y3506.dtb') if USBDEV else CARD + '/rk3326-y3506.dtb'), 'boot.ini': os.path.join(HERE, 'boot.ini')}
+    want = {'Image': CARD + '/Image.7', 'initrd': CARD + '/initrd.7', 'rk3326-y3506.dtb': (os.path.join(d, 'usbdev/rk3326-y3506%s.dtb' % ('-peri' if USB3 else '')) if USBDEV else CARD + '/rk3326-y3506.dtb'), 'boot.ini': os.path.join(HERE, 'boot.ini')}
     bad = [n for n, f in want.items() if bsha[n] is None or sha(bsha[n]) != sha(open(f, 'rb').read())]
     chk('K02 BOOT Image, initrd, rk3326-y3506.dtb equal the kernel set (sha256) and boot.ini equals tools/leanimg4/boot.ini', not bad, 'Image %s initrd %s dtb %s' % tuple(sha(bsha[n])[:12] for n in ('Image', 'initrd', 'rk3326-y3506.dtb')) if not bad else str(bad))
     dtbk = bsha['rk3326-y3506.dtb'] or b''
@@ -224,7 +225,7 @@ if V4:
     # K03 BOOT: exactly the wanted file set, no 4.4 / selector / flag files
     top = [l.strip().lstrip(':/') for l in (mt('mdir', '-b', '::') or b'').decode().split('\n') if l.strip()]
     HW = ['rk3326-odroidgo3-linux.dtb', 'rk3326-odroidgo2-linux.dtb', 'rk3326-odroidgo2-linux-v11.dtb', 'rk3326-anbernic-rg351v.dtb', 'rk3326-gameconsole-r33s.dtb', 'rk3326-gameforce-chi.dtb', 'rk3326-magicx-xu10.dtb', 'rk-kernel.dtb']
-    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set()) | ({'r36-usbdev'} if USBDEV else set()) | ({'rk3326-y3506-peri.dtb'} if USB2 else set())
+    wantset = {'Image', 'initrd', 'rk3326-y3506.dtb', 'boot.ini', 'boot.scr', 'extlinux', 'logo.bmp'} | set(HW) | ({'initrd.stock'} if INI else set()) | ({'r36-fastinit-trace'} if TRACE else set()) | ({'r36-usbdev'} if USBDEV else set()) | ({'rk3326-y3506-peri.dtb'} if USB2 and not USB3 else set()) | ({'rk3326-y3506-host.dtb'} if USB3 else set())
     chk('K03 BOOT holds only: %s (the 8 hardware dtb names, boot.scr, extlinux/; no 4.4 Image/uInitrd, boot.ini.*, run7.sh, selector files, dtb/ and BMPs/)' % ' '.join(sorted(wantset)), {x.lower().rstrip('/') for x in top} == {x.lower() for x in wantset}, str(sorted(set(top) ^ wantset)))
     free = (mt('mdir', '::') or b'').decode().strip().split('\n')[-1]
     fb = int(''.join(c for c in free.split('bytes')[0] if c.isdigit()) or 0)
@@ -380,7 +381,7 @@ if V4:
                 ak_ok = m.mode & 0o7777 == 0o600 and m.uid == 1000 and m.gid == 1000 and dm.mode & 0o7777 == 0o700 and dm.uid == 1000 and ak.count(b'\n') == 1 and ak.startswith(b'ssh-') and b'PRIVATE' not in ak
             priv = [p for p in nodes if p.startswith('/home/ark/.ssh/') and not p.endswith(('authorized_keys', 'known_hosts'))]
             chk('BT17 usbdev: no password hash, key or secret text in the script and units; authorized_keys (if installed) = one public-key line, mode 600, uid/gid 1000 in a 700 dir, no private key under /home/ark/.ssh (key installed: %s)' % (keyp in nodes), not leak and ak_ok and not priv, str((leak, ak_ok, priv)))
-            chk('BT18 usbdev dtb: u2phy_otg (PHY of the OTG controller) status okay; usb20_otg keeps usb-role-switch and role-switch-default-mode host', ph_st == 'okay' and 'role-switch-default-mode = "host"' in dtb_txt and 'usb-role-switch;' in dtb_txt, str(ph_st))
+            chk('BT18 usbdev dtb: u2phy_otg (PHY of the OTG controller) status okay; usb20_otg keeps usb-role-switch and role-switch-default-mode host (usbdev3: peripheral)', ph_st == 'okay' and ('role-switch-default-mode = "%s"' % ('peripheral' if USB3 else 'host')) in dtb_txt and 'usb-role-switch;' in dtb_txt, str(ph_st))
         else:
             chk('BT18 production dtb keeps u2phy_otg disabled (only the usbdev image changes it)', ph_st == 'disabled', str(ph_st))
         # BT19 card 2 (TF2) is mounted before the menu starts, and the late-card rescan works
@@ -403,8 +404,21 @@ if V4:
             ok20 = ok20 and all(x in trh2 for x in ('/proc/interrupts', '/sys/class/udc', 'soft_connect', '/sys/class/usb_role', 'ff300000.usb/$f', 'state params regdump', '/sys/class/regulator', 'ip link show usb0', 'ff2c0000'))
             ok20 = ok20 and all(x in sc2 for x in ('retry_loop()', 'cycle_role()', 'RETRY_MAX:-240', 'sleep 0.5', 'usbsnap', 'Couldn\'t set device mode'))
             ok20 = ok20 and sc2 == pay2('r36-usbdev').decode() and trh2 == pay2('r36-fastinit-tr').decode()
-            ok20 = ok20 and has_marker and 'dr_mode = "otg";' in dtb_txt and 'dr_mode = "peripheral";' in peri and 'role-switch-default-mode = "peripheral";' in peri and peri.count('status = "okay";') > 0 and ph_st == 'okay'
+            if USB3: peri = dtb_txt   # usbdev3: the default dtb IS the peripheral one (checked in BT21)
+            ok20 = ok20 and has_marker and ('dr_mode = "otg";' in dtb_txt or USB3) and 'dr_mode = "peripheral";' in peri and 'role-switch-default-mode = "peripheral";' in peri and peri.count('status = "okay";') > 0 and ph_st == 'okay'
             chk('BT20 usbdev2: trace dumps at 25/60/120 s each include a USB snapshot (interrupts, udc state/soft_connect, role, GRF phy regs, dwc2 debugfs, regulators, usb0); r36-usbdev retries (host then device) on a cable event for at most 120 s; script and helper equal the payload; marker on BOOT; default dtb dr_mode otg, spare rk3326-y3506-peri.dtb dr_mode peripheral', ok20, str(ok20))
+        # BT21 usbdev3: the PHY keeper (root fix for "the kernel suspends the OTG PHY 6 s after the UDC bind")
+        if USB3:
+            host = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', '/dev/stdin'], input=mt('mtype', '::rk3326-y3506-host.dtb') or b'', capture_output=True).stdout.decode()
+            sc3 = rd('/usr/local/sbin/r36-usbdev').decode(); tr3 = rd('/usr/local/sbin/r36-fastinit-tr').decode()
+            syn3 = subprocess.run(['sh', '-n'], input=sc3.encode(), capture_output=True).returncode == 0 and subprocess.run(['sh', '-n'], input=tr3.encode(), capture_output=True).returncode == 0
+            ok21 = syn3 and sc3 == pay2('r36-usbdev').decode() and tr3 == pay2('r36-fastinit-tr').decode()
+            ok21 = ok21 and all(x in sc3 for x in ('keeper()', 'start_keeper', '0xffff0000', 'GRF_SUS=${R36_GRF_SUS:-0xff2c0100}', 'KEEP_SEC=${R36_KEEP_SEC:-3600}', 'KEEP_STEP=${R36_KEEP_STEP:-0.2}', 'KEEP_SPAN:-150', 'KEEP_SAMPLE:-5', 'busybox devmem', 'nokeep', 'usbgrf', 'kill "$kp"'))
+            ok21 = ok21 and 'usbgrf)' in tr3 and 'has_marker || exit 0' in tr3 and 'usbgrf' in tr3
+            ok21 = ok21 and b'devmem' in rd('/usr/bin/busybox') and nodes.get('/usr/bin/python3.13') is not None
+            ok21 = ok21 and 'dr_mode = "peripheral";' in dtb_txt and 'role-switch-default-mode = "peripheral";' in dtb_txt and 'dr_mode = "otg";' in host and 'role-switch-default-mode = "host";' in host and ph_st == 'okay'
+            ok21 = ok21 and mt('mtype', '::rk3326-y3506-peri.dtb') is None and sha(mt('mtype', '::rk3326-y3506-host.dtb') or b'') == sha(open(os.path.join(d, 'usbdev/rk3326-y3506.dtb'), 'rb').read())
+            chk('BT21 usbdev3: r36-usbdev has the bounded phy_sus keeper (write 0xffff0000 to GRF 0xff2c0100 every 0.2 s while it is not 0, devmem or python3 mmap, flag word nokeep turns it off, stopped by `stop`), r36-fastinit-tr has usbgrf (GRF lines every 5 s for 150 s); busybox has devmem, python3 present; script and helper equal the payload and pass sh -n; default dtb = peripheral (dr_mode peripheral, default role peripheral), host dtb kept as rk3326-y3506-host.dtb (otg, default role host)', ok21, str(ok21))
     # K06 modules
     mods = sorted(p.split('/')[4] for p in nodes if p.startswith('/usr/lib/modules/') and p.count('/') == 4 and nodes[p][1].mode & 0o170000 == 0o040000)
     chk('K06 /usr/lib/modules holds only 7.1.2 (no 4.4.189), no /boot/config-4.4.189, no 4.4 path left', mods == ['7.1.2'] and '/boot/config-4.4.189' not in nodes and not [p for p in nodes if '4.4.189' in p], str(mods))
