@@ -34,6 +34,15 @@ Lost: Wi-Fi settings and emulator settings in `/home/ark` on the system card. Ba
 - Our menu test program: 35 MB RSS, 9.9 ms per frame (101 Hz panel) on SDL2 + GLES2 + KMSDRM.
 - NOT CHECKED yet: RSS and frame time of the full r36menu on the device; the full lean image.
 
+## Boot time (console, first boot after flash, kernel start = 0 s; loader/U-Boot time before the kernel NOT measured)
+| Step | Old boot (systemd starts the menu) | initrd + `init=/sbin/r36-fastinit` |
+|---|---|---|
+| wrapper (`r36-fastinit`) starts | not applicable | 2.55 s |
+| menu process starts | 12.96 s | 4.08-4.13 s |
+| menu GL ready (first start) | not measured | menu start + 2.08 s |
+- Source: console run of 2026-12-06, trace file `fastinit-trace.txt` written by `r36-fastinit-tr`. That run used a hand-edited boot.ini on the card with the same payload as the committed files; the image `leanimg4-fast4.img` itself has NOT run on the console yet.
+- The no-initrd boot (no `initrd` load, `booti ... -`) does NOT boot on the console: black screen, btrfs root never written, 3 flashes (also without `init=`, also without `rootwait`). Cause: NOT CHECKED. So boot.ini and extlinux.conf keep the no-udev `initrd` and add `init=/sbin/r36-fastinit`; `verify.py` BT09 forbids the no-initrd form.
+
 ## Build the image (macOS, Apple Silicon)
 - `python3 tools/leanimg4/build4.py` (about 25 s after the first run): base image + kernel 7 + dtb + CPU librga, rootfs edits in a small Alpine VM. Needs ~13 GB free disk. Paths at the top of `build4.py` point at the author's folders (kernel7 build, stock dtb, base leanimg3 image); change them for your machine.
 - `python3 tools/leanimg4/verify.py IMG` checks the image (must print `verify: 0 FAIL`); `smoke.py IMG` boots the rootfs under systemd in a VM (hardware units fail there, that is expected).

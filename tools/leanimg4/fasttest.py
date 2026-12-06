@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""fasttest.py: VM test of the no-initrd boot (init=/sbin/r36-fastinit) against the old boot (systemd starts the menu), qemu-system-aarch64 -M virt (hvf).
+"""fasttest.py: VM test of the initrd + init=/sbin/r36-fastinit boot (the no-initrd form fails on the real console, cause NOT CHECKED) against the old boot (systemd starts the menu), qemu-system-aarch64 -M virt (hvf).
 usage: fasttest.py mods-check                      the test modules tar exists (initrdtest.py mods makes it)
        fasttest.py prep IMG NAME [VARIANT]          APFS clone out/leanimg4/vmtest/scratch-NAME.img of IMG + test-only files (below); VARIANT breaks r36-fastinit-main
        fasttest.py run IMG NAME LABEL [SCENARIO] [recovery]   boot the clone; logs out/leanimg4/vmtest/LABEL.log; prints the checks and the times
 SCENARIO: flags (default: es-restart, then es-shutdown), sysrestart (es-sysrestart, reboot), hold (stay up 75 s so the 25 s and 60 s trace dumps run, then power off).   VARIANT: ok vcs crash missing hang early delay (what is wrong with r36-fastinit-main).
 Boot path in the VM: the Alpine virt kernel (7.3.7, not the console's 7.1.2) has virtio and btrfs as modules, so the kernel needs an initrd that loads them. That bridge initrd is
-TEST ONLY: it is the image's own `initrd` file (the no-udev one, kept on BOOT) + modules (initrdtest.test_initrd), for the old AND the new image; the real console boots the new image
-with NO initrd. The command line of a new-style run adds init=/sbin/r36-fastinit, which the bridge initrd hands to run-init. Time of "init start" is therefore the first line of the
+TEST ONLY: it is the image's own `initrd` file (the no-udev one, kept on BOOT) + modules (initrdtest.test_initrd), for the old AND the new image; the real console boots the same `initrd` file (loaded by boot.ini/extlinux.conf, which the VM cannot read), so the VM and the console run the same initrd contents. The command line of a new-style run adds init=/sbin/r36-fastinit, which the bridge initrd hands to run-init. Time of "init start" is therefore the first line of the
 rootfs's own init (`r36-fastinit: start` or the first `systemd[1]:` line), not the kernel's "Run /init".
 Test-only files written into the scratch clone (never into the image): /usr/local/bin/r36-stubmenu (stands in for the GL menu: logs its start uptime and the sudo time), /usr/local/bin/r36-itest.sh
 + r36-itest.service (the checker, prints CHK lines to the console and drives the es-restart / es-shutdown flags), emulationstation.service.d/zz-test.conf (the R36_* settings the stub needs, for a menu

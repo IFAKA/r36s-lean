@@ -187,8 +187,9 @@ chmod 755 /m/etc/systemd/system/*.service.d; chown 0:0 /m/etc/systemd/system/*.s
 sed '/^After=swap\.target$/d' /m/usr/lib/systemd/system/tmp.mount > /m/etc/systemd/system/tmp.mount; chmod 644 /m/etc/systemd/system/tmp.mount; chown 0:0 /m/etc/systemd/system/tmp.mount
 echo "TMPMOUNT: $(grep -c swap /m/etc/systemd/system/tmp.mount) $(grep -c '^Where=/tmp' /m/etc/systemd/system/tmp.mount)"
 echo "BOOTTIME: $(cat /m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf | wc -l) lines"
-# --- no initrd, no wait for systemd (boot.ini / extlinux.conf: no initrd, init=/sbin/r36-fastinit).
-# ROOT CAUSE of the late menu: it started only after systemd had started about 40 units (menu at 11.3 s, kernel start to /init 1.6 s, initrd until 4.4 s) and the kernel does not need the initrd (mmc and btrfs are built in, root=/dev/mmcblk0p2).
+# --- menu before systemd (boot.ini / extlinux.conf: the no-udev initrd AND init=/sbin/r36-fastinit).
+# NO-INITRD BOOT FAILS ON THE REAL CONSOLE (3 flashes: black screen, btrfs root never written, also without init=, also without rootwait); cause NOT CHECKED. Keep the initrd.
+# ROOT CAUSE of the late menu: it started only after systemd had started about 40 units (menu at 11.3 s, kernel start to /init 1.6 s, initrd until 4.4 s) (the initrd is now the no-udev one; dropping it was tried and fails on the console).
 # r36-fastinit (kernel init, then exec systemd, so systemd is still PID 1) mounts what the menu needs, runs the recovery check, starts the menu supervisor as user ark, and execs systemd.
 # emulationstation.service no longer starts the supervisor itself: r36-es-adopt waits for the one fastinit started (after moving it into the unit's cgroup), and starts it the old way when there is none.
 wget -q -O /tmp/fi1 $H/x/r36-fastinit && cat /tmp/fi1 > /m/usr/sbin/r36-fastinit && chmod 755 /m/usr/sbin/r36-fastinit && chown 0:0 /m/usr/sbin/r36-fastinit && echo FASTINIT-OK

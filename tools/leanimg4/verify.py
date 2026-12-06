@@ -12,7 +12,7 @@ d = os.path.dirname(os.path.abspath(img))
 NOES = os.path.basename(img).startswith(('leanimg2', 'leanimg3', 'leanimg4'))
 V3 = os.path.basename(img).startswith(('leanimg3', 'leanimg4'))
 V4 = os.path.basename(img).startswith('leanimg4')
-FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace'))   # no initrd on the kernel path, init=/sbin/r36-fastinit (BT09 and later); the no-udev initrd file and initrd.stock stay on BOOT
+FAST = os.path.basename(img).startswith(('leanimg4-fast', 'leanimg4-trace'))   # no-udev initrd AND init=/sbin/r36-fastinit (BT09 and later); the no-initrd boot fails on the real console (3 flashes, cause NOT CHECKED)
 INI = os.path.basename(img).startswith(('leanimg4-initrd', 'leanimg4-fast', 'leanimg4-trace'))
 TRACE = os.path.basename(img).startswith('leanimg4-trace')   # the diagnostic image: BOOT holds the marker file r36-fastinit-trace; every other image must NOT
 # (INI above: no-udev initrd on BOOT, old one kept as initrd.stock)
@@ -232,7 +232,7 @@ if V4:
     stockdtb = sha(open(next(x for x in ('/Users/faka/code/r36s/backup/BOOT_files/rk3326-r35s-linux.dtb', '/Users/faka/code/mine/hardware/r36s/r36s/bo2-port/backup/BOOT_files/rk3326-r35s-linux.dtb') if os.path.exists(x)), 'rb').read())
     hw_ok = all((mt('mtype', '::' + n) is not None and sha(mt('mtype', '::' + n)) == stockdtb) for n in HW)
     ext = (mt('mtype', '::extlinux/extlinux.conf') or b'').decode()
-    ext_ok = 'FDT /rk3326-y3506.dtb' in ext and ('INITRD' not in ext if FAST else 'INITRD /initrd' in ext) and 'LINUX /Image' in ext and 'root=/dev/mmcblk0p2' in ext
+    ext_ok = 'FDT /rk3326-y3506.dtb' in ext and 'INITRD /initrd' in ext and 'LINUX /Image' in ext and 'root=/dev/mmcblk0p2' in ext
     chk('K05 ROCKNIX loader at sector 64 equals the staged loader, names logo.bmp, boot.ini, boot.scr and the 8 hardware dtbs; those 8 files equal the stock dtb; extlinux.conf boots Image/initrd/y3506 dtb from mmcblk0p2', ldr_ok and ldr_names and hw_ok and ext_ok, str((ldr_ok, ldr_names, hw_ok, ext_ok)))
     # BT: boot-time cuts (settle cut, early menu, quiet kernel)
     def lines_of(p): return rd(p).decode().split('\n') if p in nodes else []
@@ -291,20 +291,19 @@ if V4:
             okn and oko and same and 'scripts/init-top/udev' not in new and b'init-top/udev' not in new['scripts/init-top/ORDER'][1] and b'udevadm' not in bu and b'mount -n -o move /dev "${rootmnt:?}/dev"' in bu and ordok and 'init' in new, str((okn, oko, same, ordok)))
         stock_k = open(CARD + '/initrd.7', 'rb').read()
         ini8 = (mt('mtype', '::boot.ini') or b'').decode(); ext8 = (mt('mtype', '::extlinux/extlinux.conf') or b'').decode()
-        if not FAST:
-            chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256); boot.ini and extlinux.conf load exactly `initrd` (no initrd.stock named); new initrd not larger than the old one',
-                mt('mtype', '::initrd.stock') == stock_k and 'initrd.stock' not in ini8 + ext8 and ini8.count('initrd') == 1 and ext8.count('INITRD /initrd') == 1 and len(mt('mtype', '::initrd')) <= len(stock_k), str((len(mt('mtype', '::initrd')), len(stock_k))))
-        else:
-            chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256) and the no-udev `initrd` is not larger (both stay on BOOT as rollback files); neither boot.ini nor extlinux.conf names an initrd file',
-                mt('mtype', '::initrd.stock') == stock_k and len(mt('mtype', '::initrd')) <= len(stock_k) and not [l for l in (ini8 + ext8).split('\n') if 'initrd' in l.lower() and not l.lstrip().startswith(('#', ';'))], str((len(mt('mtype', '::initrd')), len(stock_k))))
+        ini_nc = '\n'.join(l for l in ini8.split('\n') if not l.lstrip().startswith('#')); ext_nc = '\n'.join(l for l in ext8.split('\n') if not l.lstrip().startswith('#'))
+        chk('BT08 initrd.stock equals the old initrd (kernel set initrd.7, sha256); boot.ini (load/booti lines, comments ignored) and extlinux.conf load exactly `initrd` (no initrd.stock named); new initrd not larger than the old one',
+            mt('mtype', '::initrd.stock') == stock_k and 'initrd.stock' not in ini_nc + ext_nc and ini_nc.count('initrd') == 1 and ext_nc.count('INITRD /initrd') == 1 and len(mt('mtype', '::initrd')) <= len(stock_k), str((len(mt('mtype', '::initrd')), len(stock_k))))
     if FAST:
-        # BT09 no initrd on the kernel path, init= names the wrapper
+        # BT09 initrd AND init=: the no-initrd form is forbidden (it does not boot on the real console)
         iniF = [l for l in ini8.split('\n') if l.strip() and not l.lstrip().startswith('#')]
         extF = [l for l in ext8.split('\n') if l.strip() and not l.lstrip().startswith('#')]
         booti = [l for l in iniF if l.startswith('booti')]
-        chk('BT09 no initrd on the kernel path: boot.ini has no load line for an initrd and `booti ADDR - DTBADDR`, extlinux.conf has no INITRD line; both command lines carry init=/sbin/r36-fastinit exactly once (and still root=/dev/mmcblk0p2, loglevel=3)',
-            len(booti) == 1 and booti[0].split()[2] == '-' and len([l for l in iniF if l.startswith(('load', 'fatload', 'ext4load'))]) == 2 and not [l for l in extF if l.upper().startswith('INITRD')]
-            and ini8.count('init=/sbin/r36-fastinit') == 1 and ext8.count('init=/sbin/r36-fastinit') == 1 and 'root=/dev/mmcblk0p2' in ini8 + ext8 and 'loglevel=3' in ini8 and 'loglevel=3' in ext8, str(booti))
+        loads = [l for l in iniF if l.startswith(('load', 'fatload', 'ext4load'))]
+        chk('BT09 initrd + init=: boot.ini loads Image, `initrd` at 0x0c000000 and the dtb (3 loads) and `booti 0x09000000 0x0c000000 0x08000000` (a `-` initrd is FORBIDDEN: the no-initrd boot fails on the real console); extlinux.conf has exactly one `INITRD /initrd` between LINUX and FDT; both command lines carry init=/sbin/r36-fastinit exactly once (and still root=/dev/mmcblk0p2, rootwait, loglevel=3)',
+            len(booti) == 1 and booti[0].split()[1:4] == ['0x09000000', '0x0c000000', '0x08000000'] and len(loads) == 3 and any(l.split()[3:5] == ['0x0c000000', 'initrd'] for l in loads)
+            and [l.split()[0].upper() for l in extF[:4]] == ['LABEL', 'LINUX', 'INITRD', 'FDT'] and extF[2].split() == ['INITRD', '/initrd'] and len([l for l in extF if l.strip().upper().startswith('INITRD')]) == 1
+            and ini_nc.count('init=/sbin/r36-fastinit') == 1 and ext_nc.count('init=/sbin/r36-fastinit') == 1 and 'root=/dev/mmcblk0p2' in ini_nc + ext_nc and 'rootwait' in ini_nc and 'rootwait' in ext_nc and 'loglevel=3' in ini_nc and 'loglevel=3' in ext_nc, str(booti))
         # BT10 the programs exist, executable, equal the payload; /sbin/r36-fastinit resolves; systemd is where the wrapper execs it
         ok10 = True; why = []
         for n, path in (('r36-fastinit', '/usr/sbin/r36-fastinit'), ('r36-fastinit-main', '/usr/local/sbin/r36-fastinit-main'), ('r36-es-adopt', '/usr/local/bin/r36-es-adopt'), ('r36-fastinit-tr', '/usr/local/sbin/r36-fastinit-tr')):

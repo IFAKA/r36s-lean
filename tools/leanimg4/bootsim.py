@@ -1,7 +1,7 @@
 #!/usr/bin/env python3 -I
 """bootsim.py IMG: follow the boot.ini inside the image's BOOT partition (setenv/load/booti/echo only; anything else fails),
 read each loaded file's real size from the FAT, check: every file exists, no two load ranges overlap, none touches the OP-TEE area,
-booti kernel address = the first load, booti initrd/dtb addresses = the loads (initrd `-` when there is no initrd load). Also prints the BOOT file list.
+booti kernel address = the first load, booti initrd/dtb addresses = the loads (initrd `-` only when there is no initrd load; the production boot.ini HAS one: verify.py BT09 forbids `-`). Also prints the BOOT file list.
 Exit 0 = OK. Use: python3 -I bootsim.py IMG"""
 import re, subprocess, sys, os
 img = sys.argv[1]; P1 = 32768 * 512
