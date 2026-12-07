@@ -1,5 +1,5 @@
 [Unit]
-Description=Console over the OTG USB-C cable (usbdev image; does nothing without the file r36-usbdev on BOOT)
+Description=Console over the OTG USB-C cable (on by default; the file r36-usbdev on BOOT with the word off disables it)
 After=basic.target
 Conflicts=shutdown.target
 Before=shutdown.target

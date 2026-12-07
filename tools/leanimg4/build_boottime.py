@@ -11,7 +11,7 @@ Usage: build_boottime.py [--base IMG] [--name NAME] [--trace]
        build_boottime.py --usbdev --diag --keeper --name usbdev3 --base out/leanimg4/leanimg4-usbdev2.img   (usbdev2 + the PHY keeper in r36-usbdev; default dtb = peripheral, host dtb kept as rk3326-y3506-host.dtb)
   --usbdev: the OPTION image "console over the OTG USB-C cable" (default base out/leanimg4/leanimg4-fast4.img, the production image is not touched; the boot-time block is NOT run again).
     Adds payload/r36-usbdev + r36-usbdev.service (enabled), r36-usbdev-sshd.service (sshd on 10.55.0.1 only), r36-usbdev-dhcp.service (dnsmasq DHCP on usb0 only), an NM unmanaged-devices file for usb0,
-    the flag file r36-usbdev on BOOT, and a dtb with u2phy_otg okay (tools/kernel7/mkdtb7.py --otg-phy, built here). --ssh-key PATH installs that public key as /home/ark/.ssh/authorized_keys (600, uid 1000).
+    no flag file (the link is on by default; an optional BOOT file r36-usbdev with `off` disables it), and a dtb with u2phy_otg okay (tools/kernel7/mkdtb7.py --otg-phy, built here). --ssh-key PATH installs that public key as /home/ark/.ssh/authorized_keys (600, uid 1000).
   --diag (with --usbdev, name usbdev2): usbdev + the USB diagnostics: payload/r36-fastinit-tr (USB snapshots at the 25/60/120 s dumps and from r36-usbdev) and payload/r36-usbdev (retry on a cable event) installed, the trace marker
     r36-fastinit-trace on BOOT, and a SPARE dtb rk3326-y3506-peri.dtb on BOOT (usb20_otg dr_mode peripheral, mkdtb7.py --otg-peripheral; NOT loaded: the owner may copy it over rk3326-y3506.dtb for a second try without a flash).
   --trace: the DIAGNOSTIC image (use --name trace): the empty marker file r36-fastinit-trace on BOOT turns on payload/r36-fastinit-tr (lines on the screen, in dmesg and in /boot/fastinit-trace.txt).
@@ -60,7 +60,7 @@ if wget -q -O /tmp/ak $H/x/authorized_keys; then
   mkdir -p /m/home/ark/.ssh; chmod 700 /m/home/ark/.ssh; chown 1000:1000 /m/home/ark/.ssh
   cat /tmp/ak > /m/home/ark/.ssh/authorized_keys; chmod 600 /m/home/ark/.ssh/authorized_keys; chown 1000:1000 /m/home/ark/.ssh/authorized_keys; echo AUTHKEYS-OK
 fi
-printf 'variant: usbdev (r36-usbdev: console over the OTG USB-C cable, NCM 10.55.0.1/24, sshd on that link only; active only when BOOT has the file r36-usbdev)\n' >> /m/etc/r36-build-id
+printf 'variant: usbdev (r36-usbdev: console over the OTG USB-C cable, NCM 10.55.0.1/24, sshd on that link only; on by default; BOOT file r36-usbdev with the word off disables it)\n' >> /m/etc/r36-build-id
 ls -l /m/etc/systemd/system/multi-user.target.wants/r36-usbdev.service /m/usr/local/sbin/r36-usbdev
 if wget -q -O /tmp/ubtr $H/x/r36-fastinit-tr; then cat /tmp/ubtr > /m/usr/local/sbin/r36-fastinit-tr && chmod 755 /m/usr/local/sbin/r36-fastinit-tr && chown 0:0 /m/usr/local/sbin/r36-fastinit-tr && echo USBDEV-DIAG-TR-OK; fi
 echo USBDEV-OK
@@ -98,12 +98,12 @@ def build_usbdev(a):
     assert 'JOB-OK' in txt and 'USBDEV-OK' in txt and txt.count('USBDEV-FILE') == 4 and (not a.diag or 'USBDEV-DIAG-TR-OK' in txt) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt and (not key or 'AUTHKEYS-OK' in txt), 'VM job failed: ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(base)
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
-    flag = os.path.join(dd, 'r36-usbdev.flag'); open(flag, 'wb').close()   # empty file = NCM
+    # no flag file: the link is on by default (r36-usbdev); a flag file on BOOT is only an option file (off / ecm / nokeep)
     mk = os.path.join(dd, 'r36-fastinit-trace.marker'); open(mk, 'wb').close()
     if a.keeper:   # usbdev3: the peripheral dtb is the default, the host dtb is kept as rk3326-y3506-host.dtb, the usbdev2 spare peri dtb is removed
-        files = ((peri, '::rk3326-y3506.dtb'), (dtb, '::rk3326-y3506-host.dtb'), (flag, '::r36-usbdev'), (mk, '::r36-fastinit-trace'))
+        files = ((peri, '::rk3326-y3506.dtb'), (dtb, '::rk3326-y3506-host.dtb'), (mk, '::r36-fastinit-trace'))
         subprocess.run(['mdel', '-i', '%s@@%d' % (tmp, P1), '::rk3326-y3506-peri.dtb'], env=env)
-    else: files = ((dtb, '::rk3326-y3506.dtb'), (flag, '::r36-usbdev')) + (((mk, '::r36-fastinit-trace'), (peri, '::rk3326-y3506-peri.dtb')) if a.diag else ())
+    else: files = ((dtb, '::rk3326-y3506.dtb'),) + (((mk, '::r36-fastinit-trace'), (peri, '::rk3326-y3506-peri.dtb')) if a.diag else ())
     for src, dst in files:
         subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (tmp, P1), src, dst], check=True, env=env)
     os.replace(tmp, img)

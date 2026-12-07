@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usbdevtest.py: tests of the usbdev option (payload/r36-usbdev) without the console.
-usage: usbdevtest.py unit          host test of the script with a fake configfs/UDC/role tree (no VM): flag off, no UDC, ecm/ncm tree, stop
+usage: usbdevtest.py unit          host test of the script with a fake configfs/UDC/role tree (no VM): flag word off, no flag = default on, no UDC, ecm/ncm tree, stop
        usbdevtest.py ab [N]        VM A/B (fasttest harness): image with the flag vs the same image without it, N runs each (default 3): time from init start to the menu
 Output: out/leanimg4/usbdevtest.txt (summary) and out/leanimg4/vmtest/usbdev-*.log (VM logs).
 What this does NOT show: real USB behaviour (the VM has no UDC and no OTG port). Only that the script exits cleanly and delays nothing."""
@@ -20,15 +20,22 @@ def unit():
             return subprocess.run(['sh', SCRIPT] + list(args), capture_output=True, text=True, env=e, timeout=30)
         for d in ('cfs/usb_gadget', 'udc', 'role/a'): os.makedirs(os.path.join(t, d))
         open(t + '/role/a/role', 'w').write('host\n')
-        # 1 no flag: exits 0, changes nothing
-        r = run({'R36_USBDEV_FLAG': t + '/none'})
-        good &= ok('U1 no flag: exit 0, no output, no gadget dir, role untouched', r.returncode == 0 and r.stdout == '' and not os.path.exists(t + '/cfs/usb_gadget/r36') and open(t + '/role/a/role').read().strip() == 'host', repr(r.stdout[:80]))
+        # 1 flag word `off` (a UDC exists): exits 0, changes nothing
+        open(t + '/udc/fake.udc', 'w').write(''); open(t + '/flag', 'w').write('off\n')
+        r = run({'R36_USBDEV_FLAG': t + '/flag'})
+        good &= ok('U1 flag "off": exit 0, says nothing changed, no gadget dir, role untouched (UDC present)', r.returncode == 0 and 'nothing changed' in r.stdout and not os.path.exists(t + '/cfs/usb_gadget/r36') and open(t + '/role/a/role').read().strip() == 'host', repr(r.stdout[:80]))
+        os.remove(t + '/udc/fake.udc')
         # 2 flag, no UDC: exits 0 after the 5 s wait, nothing created
         open(t + '/flag', 'w').write('')
         import time; t0 = time.time(); r = run({'R36_USBDEV_FLAG': t + '/flag'}); dt = time.time() - t0
         good &= ok('U2 flag, no UDC: exit 0 after the bounded wait (%.1f s, limit 5 s), no gadget, role still host' % dt, r.returncode == 0 and 'no UDC' in r.stdout and 4 < dt < 8 and not os.path.exists(t + '/cfs/usb_gadget/r36') and open(t + '/role/a/role').read().strip() == 'host', r.stdout.strip()[:100])
-        # 3 flag + fake UDC: ncm gadget tree
+        # 3a NO flag file at all (default on) + fake UDC: ncm gadget bound
         open(t + '/udc/fake.udc', 'w').write('')
+        r = run({'R36_USBDEV_FLAG': t + '/none'}); g = t + '/cfs/usb_gadget/r36'
+        good &= ok('U3a NO flag file: default on, role=device, ncm.usb0 linked, UDC written (gadget bound)', r.returncode == 0 and 'gadget bound' in r.stdout and open(t + '/role/a/role').read().strip() == 'device'
+                   and os.path.exists(g + '/configs/c.1/ncm.usb0') and open(g + '/UDC').read().strip() == 'fake.udc', r.stdout.strip()[-120:])
+        run({'R36_USBDEV_FLAG': t + '/none'}, 'stop'); shutil.rmtree(g, ignore_errors=True); open(t + '/role/a/role', 'w').write('host\n')
+        # 3 flag + fake UDC: ncm gadget tree
         r = run({'R36_USBDEV_FLAG': t + '/flag'}); g = t + '/cfs/usb_gadget/r36'
         good &= ok('U3 flag + UDC: exit 0, role=device, functions/ncm.usb0 linked in configs/c.1, UDC written, no ecm', r.returncode == 0 and open(t + '/role/a/role').read().strip() == 'device'
                    and os.path.exists(g + '/configs/c.1/ncm.usb0') and not os.path.exists(g + '/functions/ecm.usb0') and open(g + '/UDC').read().strip() == 'fake.udc', r.stdout.strip()[-120:])
@@ -114,6 +121,17 @@ def unit():
         good &= ok('U18 no busybox devmem: python3 mmap fallback clears phy_sus (value read back from the fake /dev/mem file)', r.returncode == 0 and 'py devmem' in r.stdout and int.from_bytes(open(mem, 'rb').read()[0x100:0x104], 'little') & 0xffff == 0, r.stdout.strip()[-160:])
         r = run(kenv(extra={'R36_DEVMEM': t + '/no-such-devmem', 'R36_MEMDEV': t + '/no-such-mem'}))
         good &= ok('U19 neither devmem nor /dev/mem: keeper says so, exit 0, gadget still bound (nothing else changes)', r.returncode == 0 and 'no working devmem' in r.stdout and 'gadget bound' in r.stdout, r.stdout.strip()[-160:])
+        # keeper has no 3600 s end: default KEEP_SEC is 0 = until `stop` (no R36_KEEP_SEC given)
+        sc = open(SCRIPT).read()
+        good &= ok('U21a script has no 3600 s limit and KEEP_SEC defaults to 0', '3600' not in sc and 'KEEP_SEC=${R36_KEEP_SEC:-0}' in sc)
+        reset(0); e = dict(os.environ, R36_NO_NET='1', R36_CFS=t + '/cfs', R36_UDC_DIR=t + '/udc', R36_ROLE_DIR=t + '/role', R36_KPIDF=t + '/kpid', **kenv())
+        e.pop('R36_KEEP_SEC'); e['R36_USBDEV_FLAG'] = t + '/none'
+        pr = subprocess.Popen(['sh', SCRIPT], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); time.sleep(5)
+        alive5 = pr.poll() is None
+        subprocess.run(['sh', SCRIPT, 'stop'], env=e, capture_output=True, timeout=20)
+        try: out5, _ = pr.communicate(timeout=5)
+        except subprocess.TimeoutExpired: pr.kill(); out5 = ''
+        good &= ok('U21b no R36_KEEP_SEC, no flag: keeper still running after 5 s (no end), log says "for ever", `stop` ends it', alive5 and 'ever (until stop)' in out5 and 'keeper end' not in out5, out5.strip()[-120:])
         # stop kills the keeper and the main process (which waits for it): start with a 60 s keeper, then `stop`
         reset(0); e = dict(os.environ, R36_NO_NET='1', R36_CFS=t + '/cfs', R36_UDC_DIR=t + '/udc', R36_ROLE_DIR=t + '/role', R36_KPIDF=t + '/kpid', **kenv(extra={'R36_KEEP_SEC': '60'}))
         pr = subprocess.Popen(['sh', SCRIPT], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); time.sleep(2.5)

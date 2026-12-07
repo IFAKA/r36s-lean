@@ -1,9 +1,10 @@
 #!/bin/sh
 # r36-usbdev: use the real console from a Mac over the OTG USB-C cable (usbdev image only; nothing else in the image calls this).
 # Run by r36-usbdev.service (After=basic.target, no Before=, Nice=10: it never delays the menu or the boot). `r36-usbdev` = start, `r36-usbdev stop` = undo.
-# Switch: the file `r36-usbdev` on the BOOT (FAT) partition. Without it this script exits at once and changes nothing, so a USB Wi-Fi stick in the OTG port keeps working as host.
-# The flag is read here (/boot when systemd mounted it, else BOOT is mounted read-only for the look and unmounted again, like the recovery check in r36-fastinit-main).
-# The first word inside the flag file picks the USB network class: ncm (default, empty file) or ecm. macOS has a driver for both, no setup on the Mac.
+# DEFAULT ON (owner order 2026-12-07): with no flag file the link is started (class ncm, with the keeper). The file `r36-usbdev` on the BOOT (FAT) partition is now an opt-OUT / option file:
+#   first word `off` = this script exits at once and changes nothing (a USB Wi-Fi stick in the OTG port keeps working as host); `ncm` (default) or `ecm` = USB network class (macOS has a driver for both);
+#   second word `nokeep` = no keeper. An empty file means the default.
+# The BOOT read is only a look for those words (/boot when systemd mounted it, else BOOT is mounted read-only for the look and unmounted again, like the recovery check in r36-fastinit-main).
 # What it does: role of the OTG controller = device, configfs gadget `r36` with ONE network function (usb0 on the console, 10.55.0.1/24), UDC bound, then starts
 #   r36-usbdev-sshd.service (sshd on 10.55.0.1 only) and r36-usbdev-dhcp.service (dnsmasq DHCP on usb0 only: offers 10.55.0.2, no DNS, no router).
 # No USB serial (ACM) on purpose: the 7.1.2 kernel has CONFIG_USB_CONFIGFS_ACM, _SERIAL and FunctionFS off (config read from the Image), so there is no tty on the cable.
@@ -16,8 +17,8 @@
 #   (platform.c:483,614; inno.c:643), so the state is still UNDEFINED and the work runs power_off (inno.c:679-683, 626). Nothing powers it on again (no bvalid IRQ).
 #   ROOT FIX (script side, flag only): after the UDC bind a bounded keeper (background child, waited for by the main process) reads GRF phy_sus every R36_KEEP_STEP (0.2 s) and writes 0xffff0000
 #   (upper 16 bits = write mask for bits 15:0, value 0 = what rockchip_usb2phy_power_on writes, inno.c:269-279,575) whenever it is not 0. Writer: busybox devmem on /dev/mem (CONFIG_DEVMEM=y, STRICT_DEVMEM only blocks RAM),
-#   else python3 mmap. Every 5 s for the first 150 s one line (GRF 0x100/0x108/0x120, bvalid, udc state, carrier, restore count) goes to /boot/fastinit-trace.txt (r36-fastinit-tr usbgrf). Stops after R36_KEEP_SEC (3600 s)
-#   and on `r36-usbdev stop`. Second flag word `nokeep` turns it off (flag file "ncm nokeep").
+#   else python3 mmap. Every 5 s for the first 150 s one line (GRF 0x100/0x108/0x120, bvalid, udc state, carrier, restore count) goes to /boot/fastinit-trace.txt (r36-fastinit-tr usbgrf). Runs until `r36-usbdev stop` (R36_KEEP_SEC default 0 = no time limit;
+#   the old one-hour end is gone: NOT CHECKED that it caused the ~1 h link drop - how: leave a console linked > 1 h with this script). R36_KEEP_SEC=N is still a test override. Second flag word `nokeep` turns it off (flag file "ncm nokeep").
 # Never writes a password, key or hash anywhere; the log (/run/r36-usbdev.log, tmpfs) has only steps.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -31,7 +32,7 @@ DMESG=${R36_DMESG:-dmesg}
 PINT=${R36_PROC_INTERRUPTS:-/proc/interrupts}
 RETRY_MAX=${R36_RETRY_MAX:-240}
 GRF_SUS=${R36_GRF_SUS:-0xff2c0100}        # GRF usb2phy phy_sus register (px30/rk3328 table, inno.c:1792); +8 = 0x108, +0x20 = 0x120 (status)
-KEEP_SEC=${R36_KEEP_SEC:-3600}
+KEEP_SEC=${R36_KEEP_SEC:-0}             # 0 = until `stop`
 KEEP_STEP=${R36_KEEP_STEP:-0.2}
 KEEP_SAMPLE=${R36_KEEP_SAMPLE:-5}         # trace a GRF line every 5 s ...
 KEEP_SPAN=${R36_KEEP_SPAN:-150}           # ... during the first 150 s
@@ -117,10 +118,10 @@ keeper_probe() {
 now() { if read -r up _ < /proc/uptime 2>/dev/null; then s=${up%.*}; else s=$(date +%s); fi; }   # whole seconds; date is only for the host tests (no /proc/uptime on the Mac)
 keeper() {
   now; start=$s; nexts=$start; restores=0; r8=$(reg $GRF_SUS 8); r20=$(reg $GRF_SUS 32)
-  log "keeper start: $DMODE devmem, phy_sus $GRF_SUS, step $KEEP_STEP s, for $KEEP_SEC s"
+  log "keeper start: $DMODE devmem, phy_sus $GRF_SUS, step $KEEP_STEP s, for $([ "$KEEP_SEC" -gt 0 ] && echo "$KEEP_SEC s" || echo "ever (until stop)")"
   while :; do
     now
-    [ $((s - start)) -ge "$KEEP_SEC" ] && break
+    [ "$KEEP_SEC" -gt 0 ] && [ $((s - start)) -ge "$KEEP_SEC" ] && break
     v=$(dm_read $GRF_SUS)
     case $v in
     0x[0-9a-fA-F]*)
@@ -148,23 +149,22 @@ start_keeper() {
 }
 finish() { [ -n "$KPID" ] && wait "$KPID" 2>/dev/null; exit 0; }
 
-# --- the flag
-flag=
+# --- the flag file is optional: it can only choose class / nokeep / off
+mode=; opt=
 if [ -n "${R36_USBDEV_FLAG:-}" ]; then
-  [ -e "$R36_USBDEV_FLAG" ] && flag=$R36_USBDEV_FLAG
-elif [ -e /boot/r36-usbdev ]; then flag=/boot/r36-usbdev
+  [ -e "$R36_USBDEV_FLAG" ] && read -r mode opt _ < "$R36_USBDEV_FLAG" 2>/dev/null
+elif [ -e /boot/r36-usbdev ]; then read -r mode opt _ < /boot/r36-usbdev 2>/dev/null
 elif ! grep -q ' /boot ' /proc/mounts 2>/dev/null; then
   t=/run/r36-usbdev-boot; mkdir -p $t 2>/dev/null
   if mount -n -t vfat -o ro "$BOOTDEV" $t 2>/dev/null; then
-    [ -e $t/r36-usbdev ] && { mode=; opt=; read -r mode opt _ < $t/r36-usbdev 2>/dev/null; flag=/run/r36-usbdev.flag; echo "$mode $opt" > $flag; }
+    [ -e $t/r36-usbdev ] && read -r mode opt _ < $t/r36-usbdev 2>/dev/null
     umount -n $t 2>/dev/null
   fi
 fi
-[ -n "$flag" ] || exit 0          # no flag: nothing changes
-mode=; opt=; read -r mode opt _ < "$flag" 2>/dev/null
+[ "$mode" = off ] && { echo "r36-usbdev: flag word off, nothing changed"; exit 0; }
 case $mode in ecm) FN=ecm.usb0 ;; *) mode=ncm; FN=ncm.usb0 ;; esac
 true > $LOG 2>/dev/null   # not the builtin `:` (a failed redirect on a special builtin ends a POSIX shell)
-log "flag found, class $mode"
+log "start, class $mode, keeper $([ "$opt" = nokeep ] && echo off || echo on)"
 
 # --- gadget support and a controller
 if [ ! -d "$CFS/usb_gadget" ]; then
