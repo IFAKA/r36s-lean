@@ -105,13 +105,13 @@ print(0 if (len(set(a))>50 and len(set(b))<=4 and len(set(c))<=4) else 1)  # emp
 PY
 )
 echo "=== scenario 6 no stale picture: $([ "$fail6" = 0 ] && echo PASS || echo FAIL)"; grep -E "art:" "$O6/test.log" | head
-# ---- scenario 7: in a games list the d-pad left/right (keys, pad buttons 10/11) do nothing; shoulder L/R still switch system; sound device closes when idle
+# ---- scenario 7: in a games list the d-pad left/right (keys, pad buttons 10/11) switch system like the shoulder L/R; sound device closes when idle
 O7="$O/s7"; mkdir -p "$O7/tmp"; cp -R "$D/testdata/roms" "$O7/roms"; cp -R "$D/testdata/roms2" "$O7/roms2"
 export R36_ROOT="$O7/roms" R36_ROOT2="$O7/roms2" R36_LOG="$O7/test.log" R36_TMPDIR="$O7/tmp"
 R36_INJECT="1500:left,1700:right,1900:jd10,2100:jd11,2600:r,3200:q" "$BIN" > /dev/null 2>&1 || true
-sk=$(grep -c "transition: kind=lr.*skipped reason=arrow-in-games-list" "$O7/test.log"); st=$(grep -c "transition: kind=lr.*started" "$O7/test.log")
-echo "scenario 7 left/right in games list: skipped=$sk (want 4), system switches started=$st (want 1, from the shoulder button)"
-fail7=0; { [ "$sk" -eq 4 ] && [ "$st" -eq 1 ]; } || fail7=1
+st=$(grep -c "transition: kind=lr.*started" "$O7/test.log")
+echo "scenario 7 left/right in games list: system switches started=$st (want 5: left, right, pad 10, pad 11, shoulder R)"
+fail7=0; [ "$st" -eq 5 ] || fail7=1
 echo "=== scenario 7 left/right: $([ $fail7 = 0 ] && echo PASS || echo FAIL)"
 # ---- scenario 8: the audio device is open only while a sound plays, and closed again while the menu sits idle (SDL dummy audio driver)
 O8="$O/s8"; mkdir -p "$O8/tmp"; cp -R "$D/testdata/roms" "$O8/roms"; cp -R "$D/testdata/roms2" "$O8/roms2"

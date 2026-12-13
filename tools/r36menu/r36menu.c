@@ -1409,12 +1409,12 @@ int main(int argc, char **argv) {
             case A_UP: case A_DOWN: { int n = count_of(); if (n > 0) list_select((sel + (act == A_UP ? n - 1 : 1)) % n, now); break; }   /* wraps round */
             case A_PGUP: list_select(sel - 10, now); break;
             case A_PGDN: list_select(sel + 10, now); break;
-            case A_LEFT: case A_RIGHT: /* owner: the d-pad left/right (key, hat, axis, buttons 10/11) must not switch systems; on Settings it changes volume and light */
-                if (on_set) set_adjust(sel, act == A_LEFT ? -1 : 1);
-                else trans_log("lr", page, "skipped", "arrow-in-games-list", now);
-                break;
-            case A_L: case A_R: { int d = act == A_L ? -1 : 1;
-                if (NPAGE > 1) { int to = (page + d + NPAGE) % NPAGE; if (to < nsys) saves_scan(&sys[to]); if (to == nsys) back_page = page; go("lr", to, d, d < 0 ? "prev-page" : "next-page", now); }
+            case A_LEFT: case A_RIGHT: /* owner 2026-12-13: left/right switch system like L/R. They go round the systems only, so they never land on Settings, where they change Volume and Light */
+                if (on_set && (sel == M_VOL || sel == M_BRI)) { set_adjust(sel, act == A_LEFT ? -1 : 1); break; }
+                /* fall through */
+            case A_L: case A_R: { int d = act == A_L || act == A_LEFT ? -1 : 1;
+                int n = (act == A_LEFT || act == A_RIGHT) && !on_set ? nsys : NPAGE;
+                if (n > 1) { int to = (page + d + n) % n; if (to < nsys) saves_scan(&sys[to]); if (to == nsys) back_page = page; go("lr", to, d, d < 0 ? "prev-page" : "next-page", now); }
                 break; }
             case A_START: settings_toggle(now); break;
             case A_OK:
@@ -1430,7 +1430,7 @@ int main(int argc, char **argv) {
         if (act) { /* sound: from what the action changed */
             if ((launching && !sd_l) || sure != sd_sure) snd(S_SELECT, now);
             else if (page != sd_pg) snd(act == A_BACK || (act == A_START && sd_pg == nsys) ? S_BACK : act == A_START ? S_ENTER : S_SWITCH, now);
-            else if (cl()->sel != sd_sel || (page == nsys && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
+            else if (cl()->sel != sd_sel || (page == nsys && (cl()->sel == M_VOL || cl()->sel == M_BRI) && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
         }
         if (adev && snd_until && now > snd_until + SND_GRACE_MS) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; LOG("sound: device closed (idle)"); log_drain(); }
         /* picture of the selected game: worker decodes, this thread uploads small chunks; nothing while an animation runs */
