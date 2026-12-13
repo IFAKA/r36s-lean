@@ -396,7 +396,7 @@ static void glyph(int x, int y, int sc, int ch, float r, float g, float b, float
 /* ---- the splash: our name in the menu font. The same pixels are the boot picture (R36_SPLASH_BMP writes logo.bmp), so the
  * bootloader's still image and the menu's first frame match. Power on: it dissolves into the menu. Shut down / reboot: back, then black. ---- */
 #define SPLASH_NAME "FAKA"
-#define IN_HOLD 200.0
+#define SHINE_MS 800.0   /* one shimmer pass over the name while the game list loads */
 #define IN_MS 600.0
 #define OUT_MS 500.0
 #define OUT_HOLD 400.0
@@ -404,7 +404,7 @@ static void splash_pixels(unsigned char *px) {   /* W*H RGBA, top row first */
     int sc = 12, n = (int)strlen(SPLASH_NAME), x0 = (W - n * 8 * sc) / 2, y0 = 176;
     for (int i = 0; i < W * H; i++) { px[i*4] = px[i*4+1] = px[i*4+2] = 0; px[i*4+3] = 255; }
     for (int c = 0; c < n; c++) for (int y = 0; y < 8 * sc; y++) for (int x = 0; x < 8 * sc; x++)
-        if (font8x8_basic[(int)SPLASH_NAME[c]][y / sc] >> (x / sc) & 1) memset(px + ((y0 + y) * W + x0 + c * 8 * sc + x) * 4, 255, 3);
+        if (font8x8_basic[(int)SPLASH_NAME[c]][y / sc] >> (x / sc) & 1) memset(px + ((y0 + y) * W + x0 + c * 8 * sc + x) * 4, 128, 3);   /* grey, so the shimmer can light it up */
     for (int y = 288; y < 290; y++) for (int x = x0; x < W - x0; x++) memset(px + (y * W + x) * 4, 69, 3);   /* the header's divider grey (0.27) */
 }
 static int splash_bmp(const char *path) {
@@ -417,7 +417,9 @@ static int splash_bmp(const char *path) {
     for (int y = H - 1; y >= 0; y--) for (int x = 0; x < W; x++) ok &= fwrite(px + (y * W + x) * 4, 1, 3, f) == 3;   /* grey: BGR = RGB */
     free(px); return !(fclose(f) == 0 && ok);
 }
-static GLuint dprog, splash_tex; static GLint uT, uInv, uK;
+static GLuint dprog, splash_tex; static GLint uT, uInv, uK, uSh;
+static float shine = -1;   /* where the shimmer is, across the screen; -1 = off */
+static float shine_at(double ms) { return 0.15f + (float)fmod(ms, SHINE_MS) / (float)SHINE_MS; }
 static void init_dither(void) {
     dprog = glCreateProgram();
     glAttachShader(dprog, sh(GL_VERTEX_SHADER,
@@ -425,14 +427,17 @@ static void init_dither(void) {
         "void main(){ uv = t; col = c; gl_Position = vec4(p.x / res.x * 2.0 - 1.0, 1.0 - p.y / res.y * 2.0, 0.0, 1.0); }"));
     /* 4x4 ordered (Bayer) dither on 4 px cells; the progress runs down the screen (the sweep) */
     glAttachShader(dprog, sh(GL_FRAGMENT_SHADER, GLSL_HEAD
-        "uniform sampler2D s; uniform float t; uniform float inv; uniform float k; varying vec2 uv; varying vec4 col;\n"
+        "uniform sampler2D s; uniform float t; uniform float inv; uniform float k; uniform float sn; varying vec2 uv; varying vec4 col;\n"
         "float b2(vec2 a){ a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }\n"
         "void main(){ vec2 cell = floor(uv * vec2(160.0, 120.0)); float q = clamp(t * 2.0 - cell.y / 120.0, 0.0, 1.0);\n"
         "  float on = step(b2(0.5 * cell) * 0.25 + b2(cell) + 0.03125, q); if (abs(on - inv) < 0.5) discard;\n"
-        "  gl_FragColor = vec4(texture2D(s, uv).rgb * k, 1.0) * col; }"));
+        "  vec3 c = texture2D(s, uv).rgb;\n"
+        "  float glow = clamp(1.3 - abs((cell.x + cell.y * 0.33) / 160.0 - sn) / 0.07, 0.0, 1.0);\n"
+        "  float lit = step(b2(0.5 * cell) * 0.25 + b2(cell) + 0.03125, glow) * step(0.4, c.r);\n"
+        "  gl_FragColor = vec4(mix(c, vec3(1.0), lit) * k, 1.0) * col; }"));
     glBindAttribLocation(dprog, 0, "p"); glBindAttribLocation(dprog, 1, "t"); glBindAttribLocation(dprog, 2, "c");
     glLinkProgram(dprog); glUseProgram(dprog); glUniform2f(glGetUniformLocation(dprog, "res"), W, H);
-    uT = glGetUniformLocation(dprog, "t"); uInv = glGetUniformLocation(dprog, "inv"); uK = glGetUniformLocation(dprog, "k");
+    uT = glGetUniformLocation(dprog, "t"); uInv = glGetUniformLocation(dprog, "inv"); uK = glGetUniformLocation(dprog, "k"); uSh = glGetUniformLocation(dprog, "sn");
     glUseProgram(prog);
     unsigned char *px = malloc(W * H * 4); if (!px) return;
     splash_pixels(px);
@@ -443,7 +448,7 @@ static void init_dither(void) {
 /* draw the splash (k=1) or black (k=0) over the frame: on the cells the dither has reached (inv=0) or not yet reached (inv=1) */
 static void dither(float t, int inv, float k) {
     flush(atlas, GL_NEAREST);
-    glUseProgram(dprog); glUniform1f(uT, t); glUniform1f(uInv, (float)inv); glUniform1f(uK, k);
+    glUseProgram(dprog); glUniform1f(uT, t); glUniform1f(uInv, (float)inv); glUniform1f(uK, k); glUniform1f(uSh, shine);
     quad(0, 0, W, H, 0, 0, 1, 1, 1, 1, 1, 1); flush(splash_tex, GL_NEAREST);
     glUseProgram(prog);
 }
@@ -1185,6 +1190,20 @@ static void teardown_and_exec(SDL_Window *win, SDL_GLContext ctx, const char *cm
     perror("exec bash"); exit(1);
 }
 
+static const char *scan_esp, *scan_cfg; static int scan_done;
+static void *scan_all(void *arg) {   /* settings + game list: the slow part of a start */
+    double t0 = wall_ms();
+    const char *d = getenv("R36_SCANDELAY"); if (d) usleep(atoi(d) * 1000);   /* test: a slow card */
+    es_settings = readfile(scan_esp, NULL);
+    hidden_list = setting("HiddenSystems");
+    { char *v = setting("SortSystems"); sortmode = v ? (!strcmp(v, "manufacturer") ? 2 : !strcmp(v, "alphabetical") || !strcmp(v, "alpha") ? 1 : 0) : 0; free(v); }
+    { char *v = setting("InvertButtons"); invert = v && !strcmp(v, "true"); free(v); }
+    LOG("settings: hidden=%s sort=%d invert=%d", hidden_list ? hidden_list : "-", sortmode, invert);
+    load_systems(scan_cfg);
+    LOG("startup: scan=%.0fms (%d systems)", wall_ms() - t0, nsys);
+    __atomic_store_n(&scan_done, 1, __ATOMIC_RELEASE); return arg;
+}
+
 int main(int argc, char **argv) {
     signal(SIGHUP, on_sig); signal(SIGUSR1, on_sig); /* first: a re-scan signal (games card mounted late) must never kill a menu that is still starting */
     (void)argc;
@@ -1222,13 +1241,7 @@ int main(int argc, char **argv) {
       unlink(f1); }
 
     double t_scan0 = wall_ms();
-    es_settings = readfile(esp, NULL);
-    hidden_list = setting("HiddenSystems");
-    { char *v = setting("SortSystems"); sortmode = v ? (!strcmp(v, "manufacturer") ? 2 : !strcmp(v, "alphabetical") || !strcmp(v, "alpha") ? 1 : 0) : 0; free(v); }
-    { char *v = setting("InvertButtons"); invert = v && !strcmp(v, "true"); free(v); }
-    LOG("settings: hidden=%s sort=%d invert=%d", hidden_list ? hidden_list : "-", sortmode, invert);
-    load_systems(cfgp);
-    LOG("startup: scan=%.0fms (%d systems)", wall_ms() - t_scan0, nsys);
+    scan_esp = esp; scan_cfg = cfgp;
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_TIMER) < 0) { LOG("SDL: %s", SDL_GetError()); return 1; }
     snd_init();
@@ -1263,6 +1276,23 @@ int main(int argc, char **argv) {
     if (!resume && !getenv("R36_NOINTRO")) {
         char mp[PATH_MAX]; snprintf(mp, sizeof mp, "%s/r36menu-intro", tmpdir_);
         if (access(mp, F_OK)) { intro = 1; FILE *f = fopen(mp, "w"); if (f) fclose(f); LOG("intro: power-on dissolve"); }
+    }
+    /* game list: on a power-on start FAKA is already on screen and shimmers until the list is ready */
+    double load0 = wall_ms();
+    pthread_t sth;
+    if (!intro || pthread_create(&sth, NULL, scan_all, NULL)) scan_all(NULL);
+    else {
+        const char *shot = getenv("R36_SPLASH_SHOT"); int shots = 0, frames = 0;
+        while (!__atomic_load_n(&scan_done, __ATOMIC_ACQUIRE)) {
+            double e = wall_ms() - load0;
+            SDL_PumpEvents(); shine = shine_at(e);
+            glViewport(0, 0, dw, dh); dither(0, 1, 1);
+            if (shot && (shots == 0 || (shots == 1 && e >= SHINE_MS * 0.4))) { char f[PATH_MAX]; snprintf(f, sizeof f, "%s_%s.ppm", shot, shots ? "mid" : "first"); save_ppm(f); shots++; }
+            SDL_GL_SwapWindow(win); frames++;
+        }
+        pthread_join(sth, NULL);
+        SDL_FlushEvents(SDL_KEYDOWN, SDL_KEYUP); SDL_FlushEvents(SDL_JOYAXISMOTION, SDL_JOYBUTTONUP);   /* presses made while loading do nothing */
+        LOG("intro: loading shimmer %.0fms, %d frames", wall_ms() - load0, frames);
     }
     if (!pthread_create(&pth, NULL, poll_thread, NULL)) { pth_on = 1; pthread_detach(pth); }
     if (!pthread_create(&ath, NULL, art_thread, NULL)) { ath_on = 1; pthread_detach(ath); }
@@ -1419,8 +1449,8 @@ int main(int argc, char **argv) {
         float fa = 1.0f - (float)aval(&boot_fade, now); if (launching) fa = power ? 0 : (float)aval(&launch_fade, now);
         if (fa > 0.003f) { box(0, 0, W, H, 0, fa); flush(atlas, GL_NEAREST); }
         if (intro) {   /* splash on top, leaving cell by cell */
-            double e = intro_t0 < 0 ? 0 : now - intro_t0 - IN_HOLD; float t = e <= 0 ? 0 : e >= IN_MS ? 1 : (float)(e / IN_MS);
-            dither(t, 1, 1); scan_line(t);
+            double e = intro_t0 < 0 ? 0 : now - intro_t0; float t = e <= 0 ? 0 : e >= IN_MS ? 1 : (float)(e / IN_MS);
+            shine = shine_at(wall_ms() - load0); dither(t, 1, 1); shine = -1; scan_line(t);
             if (t >= 1) { intro = 0; LOG("intro: done"); }
         }
         if (power) {   /* menu -> splash -> black */
