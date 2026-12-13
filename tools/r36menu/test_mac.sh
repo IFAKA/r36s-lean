@@ -1,16 +1,19 @@
 #!/bin/bash
 export R36_NOSOUND=1
 # Mac test: scripted input on a fake roms dir. Usage: test_mac.sh [outdir]   (screenshots as PPM, run log, run.txt)
-# Script tokens: u d l r a b L R t (keys; t = Start), x y (physical A/B: InvertButtons applies), wMS (wait), sPATH (screenshot), fPATH (create file), k (SIGUSR1 = restart), q (quit). After a launch the script continues in the new process.
+# Script tokens: u d l r (d-pad) a b L R (shoulders) t (Start), x y (physical A/B: InvertButtons applies), wMS (wait), sPATH (screenshot), fPATH (create file), k (SIGUSR1 = restart), q (quit). After a launch the script continues in the new process.
+# Screens: one page per system, then Settings (rows: Volume, Light, Wi-Fi, Bluetooth, Services, Reboot, Shut down). The menu opens where it was left.
 set -eu
 D=$(cd "$(dirname "$0")" && pwd); O=${1:-/tmp/r36menu_test}; rm -rf "$O"; mkdir -p "$O"
 cp -R "$D/testdata/roms" "$O/roms"; cp -R "$D/testdata/roms2" "$O/roms2"; echo 87 > "$O/bat"; for i in $(seq -w 1 30); do : > "$O/roms2/nes/Game $i.nes"; done
 mkdir -p "$O/hooks1/game-start" "$O/hooks1/game-end"; printf '#!/bin/bash\necho "HOOK $1 rom=$2 name=$3|$4" >> "$R36_ROOT/run.txt"\n' > "$O/hooks1/game-start/h.sh"; cp "$O/hooks1/game-start/h.sh" "$O/hooks1/game-end/h.sh"; chmod +x "$O"/hooks1/*/h.sh
-export R36_HOOKDIR="$O/hooks1" R36_TOOLSROOT="$O/none" R36_TMPDIR="$O/tmp"; mkdir -p "$O/tmp"
+export R36_HOOKDIR="$O/hooks1" R36_TOOLSROOT="$O/none" R36_TMPDIR="$O/tmp" R36_SAVEDIRS="$O/none"; mkdir -p "$O/tmp"
 export R36_ROOT="$O/roms" R36_ROOT2="$O/roms2" R36_CFG=${R36_CFG:-$D/testdata/es_systems.test.cfg} R36_LOG="$O/test.log" R36_SCRIPT_PATH="$0" R36_BAT="$O/bat" R36_SERVICES="echo services >> $O/roms/run.txt" R36_CMD_REBOOT="echo reboot >> $O/roms/run.txt"
-export R36_SCRIPT="w700,s$O/1_systems.ppm,d,w300,u,w300,a,w900,s$O/2_games_art.ppm,d,d,w700,s$O/3_games_sel.ppm,r,w90,s$O/4_midslide.ppm,w500,s$O/5_psx.ppm,l,l,w600,d,w400,s$O/6_gba_row1.ppm,a,w2500,s$O/7_after_launch.ppm,b,w600,s$O/8_back_to_systems.ppm,t,w60,s$O/9_menu_mid.ppm,w400,s$O/10_menu_open.ppm,d,d,w400,s$O/11_menu_row3.ppm,b,w400,s$O/12_menu_closed.ppm,d,a,w700,t,w400,s$O/13_menu_games.ppm,d,d,a,w1500,s$O/14_after_services.ppm,t,d,a,w1500,s$O/15_after_reboot.ppm,b,w60,s$O/16_back_60.ppm,w60,s$O/17_back_120.ppm,w600,d,w300,d,w300,a,w60,s$O/18_enter_60.ppm,w60,s$O/19_enter_120.ppm,w700,s$O/20_nes_top.ppm,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w400,s$O/21_row11.ppm,d,w300,s$O/22_row12.ppm,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w700,s$O/23_row25.ppm,q"
+export R36_SCRIPT="w700,s$O/1_start.ppm,d,w300,u,w700,s$O/2_games_art.ppm,d,d,w700,s$O/3_games_sel.ppm,R,w90,s$O/4_midslide.ppm,w500,s$O/5_psx.ppm,L,w600,d,w400,s$O/6_gba_row.ppm,a,w2500,s$O/7_after_launch.ppm,b,w600,s$O/8_b_does_nothing.ppm,t,w60,s$O/9_settings_mid.ppm,w400,s$O/10_settings.ppm,d,d,w400,s$O/11_settings_row3.ppm,b,w400,s$O/12_left_settings.ppm,t,d,d,d,d,a,w1500,s$O/14_after_services.ppm,d,a,w1500,s$O/15_after_reboot.ppm,L,w400,L,w400,L,w400,s$O/20_nes_top.ppm,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w400,s$O/21_row16.ppm,d,w300,s$O/22_row17.ppm,u,w300,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w90,d,w700,s$O/23_row25.ppm,q"
 unset R36_RESUME R36_SCRIPT_I
 "$D/out/r36menu_mac" > "$O/stdout.txt" 2>&1 || echo "exit code $?"
+fail1=0; for a in Services Reboot; do grep -q "settings action: $a" "$O/test.log" || { fail1=1; echo "scenario 1: no settings action $a"; }; done
+echo "=== scenario 1 settings actions: $([ $fail1 = 0 ] && echo PASS || echo FAIL)"
 echo "--- run.txt"; cat "$O/roms/run.txt" 2>/dev/null || echo "(no run.txt)"
 echo "--- log"; grep -v '^key\|^input' "$O/test.log" | head -60
 
@@ -32,7 +35,7 @@ export R36_GPTOKEYB="$D/testdata/fake_gptokeyb.sh" R36_GPTK="$D/testdata/fake.gp
 export R36_VOL_GET="$D/testdata/fakectl.sh vol get" R36_VOL_UP="$D/testdata/fakectl.sh vol up" R36_VOL_DOWN="$D/testdata/fakectl.sh vol down"
 export R36_BRI_GET="$D/testdata/fakectl.sh bri get" R36_BRI_UP="$D/testdata/fakectl.sh bri up" R36_BRI_DOWN="$D/testdata/fakectl.sh bri down"
 export R36_CMD_WIFI="echo 2 > $O2/tmp/es-wifi-state" R36_CMD_BT="echo 0 > $O2/tmp/es-bt-state"
-export R36_SCRIPT="w700,s$O2/1_systems.ppm,d,d,d,w300,a,w900,s$O2/2_tools.ppm,a,w2500,s$O2/3_after_tool.ppm,b,w600,u,u,w300,a,w900,s$O2/4_gba_fav_roms2.ppm,x,w700,s$O2/5_invert_back.ppm,a,w700,a,w2500,s$O2/6_after_game.ppm,t,w60,d,d,d,w400,r,r,w300,s$O2/7_vol.ppm,d,l,w300,s$O2/8_bri.ppm,d,a,d,a,w1500,s$O2/9_wifi_bt.ppm,b,w400,f$O2/roms2/gba/Added Later.gba,k,w1500,s$O2/10_after_restart.ppm,q"
+export R36_SCRIPT="w700,s$O2/1_start.ppm,L,L,w600,s$O2/2_tools.ppm,a,w2500,s$O2/3_after_tool.ppm,R,R,w600,x,b,w600,s$O2/4_gba_fav_roms2.ppm,a,w700,b,w2500,s$O2/6_after_game.ppm,t,w400,r,r,w300,s$O2/7_vol.ppm,d,l,w300,s$O2/8_bri.ppm,d,b,d,b,w1500,s$O2/9_wifi_bt.ppm,a,w400,f$O2/roms2/gba/Added Later.gba,k,w1500,s$O2/10_after_restart.ppm,q"
 unset R36_RESUME R36_SCRIPT_I
 rm -f "$O2/roms/run.txt"
 "$D/out/r36menu_mac" > "$O2/stdout.txt" 2>&1 || echo "exit code $?"
@@ -44,26 +47,26 @@ export R36_CMD_REBOOT="echo reboot-by-flag >> $O2/roms/flags.txt" R36_CMD_OFF="e
 touch "$O2/tmp/es-restart" "$O2/tmp/es-sysrestart"; "$D/out/r36menu_mac" > /dev/null 2>&1
 touch "$O2/tmp/es-restart" "$O2/tmp/es-shutdown"; "$D/out/r36menu_mac" > /dev/null 2>&1
 echo "=== flags.txt"; cat "$O2/roms/flags.txt"; ls "$O2/tmp"
-# ---- scenario 3: the two slide directions (IN, BACK), interrupts, L/R, Start panel; screenshots at several mid-slide times
+# ---- scenario 3: page changes (L/R, Settings) and interrupts; screenshots at several mid-animation times
 O3="$O/s3"; mkdir -p "$O3/tmp"; cp -R "$D/testdata/roms" "$O3/roms"; cp -R "$D/testdata/roms2" "$O3/roms2"; echo 87 > "$O3/bat"
 unset R36_ES_SETTINGS R36_FAKE R36_GPTOKEYB R36_GPTK R36_TTY R36_CMD_WIFI R36_CMD_BT R36_VOL_GET R36_VOL_UP R36_VOL_DOWN R36_BRI_GET R36_BRI_UP R36_BRI_DOWN
 export R36_ROOT="$O3/roms" R36_ROOT2="$O3/roms2" R36_LOG="$O3/test.log" R36_BAT="$O3/bat" R36_HOOKDIR="$O3/none" R36_TOOLSROOT="$O3/none" R36_TMPDIR="$O3/tmp"
 S="$O3"
-export R36_SCRIPT="w700,s$S/1_systems.ppm,a,w15,s$S/2_in_15.ppm,w25,s$S/3_in_40.ppm,w40,s$S/4_in_80.ppm,w500,s$S/5_games.ppm,b,w15,s$S/6_back_15.ppm,w25,s$S/7_back_40.ppm,w40,s$S/8_back_80.ppm,w500,s$S/9_systems.ppm,a,w80,b,w25,s$S/10_in_then_back.ppm,w500,a,w40,b,w40,a,w40,b,w30,s$S/11_abab.ppm,w600,a,w400,r,w30,s$S/12_lr_next_30.ppm,w40,s$S/13_lr_next_70.ppm,w500,l,w30,s$S/14_lr_prev_30.ppm,w40,s$S/15_lr_prev_70.ppm,w500,t,w25,s$S/16_start_in_25.ppm,w40,s$S/17_start_in_65.ppm,w500,s$S/18_start_open.ppm,b,w25,s$S/19_start_back_25.ppm,w40,s$S/20_start_back_65.ppm,w500,s$S/21_start_closed.ppm,q"
+export R36_SCRIPT="w700,s$S/1_start.ppm,R,w15,s$S/2_next_15.ppm,w25,s$S/3_next_40.ppm,w40,s$S/4_next_80.ppm,w500,s$S/5_next.ppm,L,w15,s$S/6_prev_15.ppm,w25,s$S/7_prev_40.ppm,w40,s$S/8_prev_80.ppm,w500,R,w40,L,w40,R,w40,L,w30,s$S/11_abab.ppm,w600,t,w25,s$S/16_start_in_25.ppm,w40,s$S/17_start_in_65.ppm,w500,s$S/18_start_open.ppm,b,w25,s$S/19_start_back_25.ppm,w40,s$S/20_start_back_65.ppm,w500,s$S/21_start_closed.ppm,q"
 unset R36_RESUME R36_SCRIPT_I
 "$D/out/r36menu_mac" > "$O3/stdout.txt" 2>&1 || echo "exit code $?"
 echo "=== scenario 3: transitions"; grep -E "^(transition|slide)" "$O3/test.log" | head -60
 # ---- scenario 4: real key events while the loop is idle (the scripted input keeps the loop busy and cannot show idle-wait bugs). Every transition must start with age ~0 ms and its slide must run ~250 ms.
 O4="$O/s4"; mkdir -p "$O4/tmp"; cp -R "$D/testdata/roms" "$O4/roms"; cp -R "$D/testdata/roms2" "$O4/roms2"
 unset R36_SCRIPT R36_SCRIPT_I; export R36_ROOT="$O4/roms" R36_ROOT2="$O4/roms2" R36_LOG="$O4/test.log" R36_TMPDIR="$O4/tmp"
-R36_INJECT="800:ret,1500:bs,2200:ret,2900:bs,3000:ret,3050:bs,3100:ret,3150:bs,3600:ret,4000:r,4400:l,4800:tab,5300:tab,5900:q" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
+R36_INJECT="800:r,1500:l,2200:r,2900:l,3000:r,3050:l,3100:r,3150:l,3600:tab,4000:bs,4400:r,4800:tab,5300:tab,5900:q" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
 echo "=== scenario 4: idle-time key presses"; grep -E "^(transition|slide)" "$O4/test.log"
 bad=$(grep -E "^transition.*started" "$O4/test.log" | sed -E 's/.*age=([0-9]+)ms.*/\1/' | awk '$1>20' | wc -l | tr -d ' '); echo "transitions started with stale time (age>20ms): $bad"
 python3 "$D/ppm2png.py" "$O3"/*.ppm "$O2"/*.ppm "$O"/*.ppm
 BIN=${R36_BIN:-$D/out/r36menu_mac}
 # ---- scenario 5: buttons held when the menu opens must not act until released (Start+Select that quit a port made the new menu quit)
 O5="$O/s5"; mkdir -p "$O5/tmp"; cp -R "$D/testdata/roms" "$O5/roms"; cp -R "$D/testdata/roms2" "$O5/roms2"
-unset R36_SCRIPT R36_SCRIPT_I; export R36_ROOT="$O5/roms" R36_ROOT2="$O5/roms2" R36_TMPDIR="$O5/tmp"
+unset R36_SCRIPT R36_SCRIPT_I; export R36_ROOT="$O5/roms" R36_ROOT2="$O5/roms2" R36_TMPDIR="$O5/tmp" R36_QUIT_COMBO=1
 fail5=0
 # 5a: held per the start state (R36_HELD): presses at 600 ms are stale, release at 1200, a fresh Start+Select at 1600 exits
 R36_LOG="$O5/a.log" R36_HELD=12,13 R36_INJECT="600:jd12,650:jd13,1200:ju12,1250:ju13,1600:jd12,1650:jd13" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
@@ -77,20 +80,24 @@ for c in a b; do
   echo "scenario 5$c: ignored=$ig exits=$n (want ignored>=2, exits=1)"; { [ "$ig" -ge 2 ] && [ "$n" -eq 1 ]; } || fail5=1
 done
 n=$(grep -c 'exit: Start+Select' "$O5/c.log"); echo "scenario 5c: exits=$n (want 1)"; [ "$n" -eq 1 ] || fail5=1
+# 5d: without R36_QUIT_COMBO (the menu is the front screen) Start+Select does not quit
+env -u R36_QUIT_COMBO R36_LOG="$O5/d.log" R36_INJECT="600:jd12,650:jd13,1500:q" "$D/out/r36menu_mac" > /dev/null 2>&1 || true
+n=$(grep -c 'exit: Start+Select' "$O5/d.log" || true); echo "scenario 5d: exits=$n (want 0)"; [ "$n" -eq 0 ] || fail5=1
+unset R36_QUIT_COMBO
 echo "=== scenario 5 held-at-start: $([ $fail5 = 0 ] && echo PASS || echo FAIL)"; grep -E "held at start|treated as held|ignored|exit:|joybtn" "$O5/a.log" "$O5/b.log" | head -30
 [ $fail5 = 0 ]
 # ---- scenario 6: a game with no picture must not show the previous game's picture (item 0 has art, items 1 and 2 have none)
 O6="$O/s6"; mkdir -p "$O6/tmp"; cp -R "$D/testdata/roms" "$O6/roms"; cp -R "$D/testdata/roms2" "$O6/roms2"
 unset R36_SCRIPT R36_SCRIPT_I; export R36_ROOT="$O6/roms" R36_ROOT2="$O6/roms2" R36_LOG="$O6/test.log" R36_TMPDIR="$O6/tmp"
-R36_SCRIPT="w700,a,w900,s$O6/1_art.ppm,d,w900,s$O6/2_noart_after_art.ppm,d,w900,s$O6/3_noart.ppm,q" "$BIN" > /dev/null 2>&1 || true
+R36_SCRIPT="w900,s$O6/1_art.ppm,d,w900,s$O6/2_noart_after_art.ppm,d,w900,s$O6/3_noart.ppm,q" "$BIN" > /dev/null 2>&1 || true
 python3 "$D/ppm2png.py" "$O6"/*.ppm > /dev/null 2>&1 || true
 fail6=$(python3 - "$O6" <<'PY'
 import sys
-def box(f):  # art box 424,64 200x200
+def box(f):  # art box 428,66 204x204
     d=open(f,'rb').read(); i=0; n=0
     while n<3:
         i=d.index(b'\n',i)+1; n+=1
-    px=d[i:]; return [px[((64+y)*640+424+x)*3:((64+y)*640+424+x)*3+3] for y in range(0,200,4) for x in range(0,200,4)]
+    px=d[i:]; return [px[((66+y)*640+428+x)*3:((66+y)*640+428+x)*3+3] for y in range(0,204,4) for x in range(0,204,4)]
 o=sys.argv[1]; a=box(o+'/1_art.ppm'); b=box(o+'/2_noart_after_art.ppm'); c=box(o+'/3_noart.ppm')
 bg=len(set(c))
 print('art box distinct colours: with art %d, no-art after art %d, no-art %d' % (len(set(a)),len(set(b)),bg), file=sys.stderr)
@@ -101,7 +108,7 @@ echo "=== scenario 6 no stale picture: $([ "$fail6" = 0 ] && echo PASS || echo F
 # ---- scenario 7: in a games list the d-pad left/right (keys, pad buttons 10/11) do nothing; shoulder L/R still switch system; sound device closes when idle
 O7="$O/s7"; mkdir -p "$O7/tmp"; cp -R "$D/testdata/roms" "$O7/roms"; cp -R "$D/testdata/roms2" "$O7/roms2"
 export R36_ROOT="$O7/roms" R36_ROOT2="$O7/roms2" R36_LOG="$O7/test.log" R36_TMPDIR="$O7/tmp"
-R36_INJECT="800:ret,1500:left,1700:right,1900:jd10,2100:jd11,2600:r,3200:q" "$BIN" > /dev/null 2>&1 || true
+R36_INJECT="1500:left,1700:right,1900:jd10,2100:jd11,2600:r,3200:q" "$BIN" > /dev/null 2>&1 || true
 sk=$(grep -c "transition: kind=lr.*skipped reason=arrow-in-games-list" "$O7/test.log"); st=$(grep -c "transition: kind=lr.*started" "$O7/test.log")
 echo "scenario 7 left/right in games list: skipped=$sk (want 4), system switches started=$st (want 1, from the shoulder button)"
 fail7=0; { [ "$sk" -eq 4 ] && [ "$st" -eq 1 ]; } || fail7=1
@@ -121,17 +128,31 @@ op8b=$(grep -c "sound: device opened" "$O8/test.log" || true); of8b=$(grep -c "s
 echo "scenario 8b opt-out file: opened=$op8b off_logged=$of8b (want 0 and 1)"
 fail8b=0; { [ "$op8b" -eq 0 ] && [ "$of8b" -eq 1 ]; } || fail8b=1
 echo "=== scenario 8b sound opt-out file: $([ $fail8b = 0 ] && echo PASS || echo FAIL)"
-# ---- scenario 9: status light. LED file starts at 0 (menu up). Start > Shut down (first row) writes 1 before the power-off command; Start > Reboot (second row) the same; the es-shutdown flag at start too.
+# ---- scenario 9: status light. LED file starts at 0 (menu up). Settings > Shut down (last row, A twice) and Reboot write 1 before the command; the es-shutdown flag at start too. One A on Shut down does nothing.
 fail9=0
-for w in off reboot flag; do
+for w in off reboot flag once; do
   O9="$O/s9$w"; mkdir -p "$O9/tmp"; cp -R "$D/testdata/roms" "$O9/roms"; cp -R "$D/testdata/roms2" "$O9/roms2"; echo 0 > "$O9/led"; : > "$O9/cmd.txt"
   export R36_ROOT="$O9/roms" R36_ROOT2="$O9/roms2" R36_LOG="$O9/test.log" R36_TMPDIR="$O9/tmp" R36_LED="$O9/led" R36_GAMELOG="$O9/game.log" R36_CMD_OFF="cat $O9/led >> $O9/cmd.txt; echo off >> $O9/cmd.txt" R36_CMD_REBOOT="cat $O9/led >> $O9/cmd.txt; echo reboot >> $O9/cmd.txt"
-  case $w in off) R36_SCRIPT="w700,t,w500,a,w2500,q" "$BIN" > /dev/null 2>&1 || true ;;
-             reboot) R36_SCRIPT="w700,t,w500,d,a,w2500,q" "$BIN" > /dev/null 2>&1 || true ;;
+  case $w in off) R36_SCRIPT="w700,t,w500,u,w300,a,w300,a,w2500,q" "$BIN" > /dev/null 2>&1 || true ;;
+             reboot) R36_SCRIPT="w700,t,w500,u,w300,u,w300,a,w2500,q" "$BIN" > /dev/null 2>&1 || true ;;
+             once) R36_SCRIPT="w700,t,w500,u,w300,a,w1500,q" "$BIN" > /dev/null 2>&1 || true ;;
              flag) touch "$O9/tmp/es-shutdown"; "$BIN" > /dev/null 2>&1 || true ;; esac
-  got="$(tr '\n' ' ' < "$O9/cmd.txt")"; want="1 $([ $w = reboot ] && echo reboot || echo off) "
+  got="$(tr '\n' ' ' < "$O9/cmd.txt")"; want="1 $([ $w = reboot ] && echo reboot || echo off) "; [ $w = once ] && want=""
   echo "scenario 9 $w: led before command + command = [$got] want [$want]; led file now $(cat "$O9/led")"
   [ "$got" = "$want" ] || fail9=1
 done
 echo "=== scenario 9 status light: $([ $fail9 = 0 ] && echo PASS || echo FAIL)"
-[ "$fail6$fail7$fail8$fail8b$fail9" = 00000 ]
+# ---- scenario 10: what the details show is real. A launched game is counted in .r36menu-plays; a save file in the RetroArch folder layout marks the game.
+O10="$O/s10"; mkdir -p "$O10/tmp" "$O10/saves/gba/mGBA"; cp -R "$D/testdata/roms" "$O10/roms"; cp -R "$D/testdata/roms2" "$O10/roms2"
+: > "$O10/saves/gba/mGBA/Advance Wars (USA).srm"
+export R36_ROOT="$O10/roms" R36_ROOT2="$O10/roms2" R36_LOG="$O10/test.log" R36_TMPDIR="$O10/tmp" R36_SAVEDIRS="$O10/saves"; unset R36_LED R36_GAMELOG R36_CMD_OFF R36_CMD_REBOOT
+R36_SCRIPT="w700,a,w2500,a,w2500,R,w400,d,w400,t,w400,t,w800,q" "$BIN" > /dev/null 2>&1 || true
+R36_SCRIPT="w900,s$O10/2_reopened.ppm,q" "$BIN" > /dev/null 2>&1 || true
+python3 "$D/ppm2png.py" "$O10"/*.ppm > /dev/null 2>&1 || true
+pl=$(cut -f1,3 "$O10/roms/.r36menu-plays" 2>/dev/null | tr '\t' ' '); echo "scenario 10 plays file: [$pl]"
+fail10=0; case "$pl" in "2 $O10/roms/gba/Advance Wars (USA).gba") : ;; *) fail10=1 ;; esac
+echo "=== scenario 10 plays: $([ $fail10 = 0 ] && echo PASS || echo FAIL)"
+st=$(head -1 "$O10/roms/.r36menu-state" | cut -f2); echo "scenario 10 saved page: [$st] (want psx)"; [ "$st" = psx ] || fail10=1
+grep -q "sel	psx	.*Final Fantasy" "$O10/roms/.r36menu-state" || fail10=1
+echo "=== scenario 10 last place: $([ $fail10 = 0 ] && echo PASS || echo FAIL)"
+[ "$fail1$fail6$fail7$fail8$fail8b$fail9$fail10" = 0000000 ]

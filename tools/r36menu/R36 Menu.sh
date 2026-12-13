@@ -7,6 +7,7 @@ LOGDIR=/roms; [ -w "$LOGDIR" ] || LOGDIR=/tmp
 LOG=$LOGDIR/r36menu-$(date +%Y%m%d-%H%M%S).log
 export SDL_VIDEODRIVER=kmsdrm
 export R36_LOG="$LOG" R36_SCRIPT_PATH="$SELF"
+export R36_QUIT_COMBO=1   # without it the menu cannot be left: this launcher is started from EmulationStation
 unset R36_RESUME R36_SCRIPT R36_SCRIPT_I
 cd "$D"
 {

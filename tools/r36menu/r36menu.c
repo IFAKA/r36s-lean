@@ -5,11 +5,16 @@
  *   So no memory of the menu stays while the game runs, and the menu comes back when the game ends.
  * Env (all optional): R36_ROOT (default /roms), R36_ROOT2 (default /roms2), R36_CFG, R36_ES_SETTINGS, R36_LOG, R36_SCRIPT_PATH,
  *   R36_SCRIPT (Mac test: scripted input, see run_script), R36_RESUME (set by the menu itself),
- *   R36_BAT (file with battery percent, default: first /sys/class/power_supply/NAME/capacity), R36_CMD_OFF, R36_CMD_REBOOT, R36_SERVICES (command overrides).
- * Start opens a panel (Shut down, Reboot, Services, Volume, Brightness, Wi-Fi, Bluetooth, Back). Start+Select exits.
+ *   R36_BAT (file with battery percent, default: first /sys/class/power_supply/NAME/capacity; "status" is read next to it),
+ *   R36_UDC, R36_NETDEV (USB state file and network counters), R36_SAVEDIRS (colon list), R36_CMD_OFF, R36_CMD_REBOOT, R36_SERVICES (command overrides).
+ * Layout: status strip (USB, battery), header (L previous, page name, next R), 16 rows, cover and details. L/R goes round a ring of
+ * pages: every system, then Settings. Start jumps to Settings and back (so does B on Settings).
+ * The menu opens on the page and game where it was left (<root>/.r36menu-state, written when idle and before anything is started).
  * Also: Tools system (/opt/system/{System,Tools,Advanced}), game-start/game-end hooks (R36_HOOKDIR), restart flags in R36_TMPDIR (default /tmp):
  *   es-restart removed at start, es-sysrestart / es-shutdown honoured at start, SIGHUP/SIGUSR1 = re-exec (re-scan).
- *   es_settings.cfg: HiddenSystems, SortSystems (alphabetical|manufacturer), InvertButtons; favorites from gamelist.xml. */
+ *   es_settings.cfg: HiddenSystems, SortSystems (alphabetical|manufacturer), InvertButtons; favorites from gamelist.xml.
+ * R36_QUIT_COMBO=1 (set by "R36 Menu.sh", where the menu is started from EmulationStation): Start+Select quits back to it.
+ * Play count and last played are recorded by this menu in <root>/.r36menu-plays. */
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +27,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/statvfs.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <pthread.h>
@@ -48,21 +54,19 @@
 #ifndef R36_COMMIT
 #define R36_COMMIT "unknown"
 #endif
-#define LX 12            /* list left */
+#define LX 8             /* selected-row bar left */
 #define LW 400           /* list width */
-#define LY 64            /* list top */
-#define RH 30            /* row height */
-#define VIS 11           /* visible rows */
-#define AX 424           /* art box left */
-#define AY 64
-#define AW 200
-#define AH 200
-#define OUT_PX (0.28 * W)   /* the old panel moves out by 28% of the width and fades */
-#define DUR_LIST 180.0
-#define DUR_SLIDE 250.0
+#define LY 66            /* list top */
+#define RH 24            /* row height */
+#define VIS 16           /* visible rows */
+#define AX 428           /* cover box left */
+#define AY 66
+#define AW 204
+#define AH 204
+#define DUR_LIST 110.0
+#define DUR_PAGE 220.0   /* page change: header slides, body fades */
 #define DUR_ART 150.0
 #define DUR_LAUNCH 120.0
-#define DUR_MENU 150.0 /* Start modal fade */
 
 /* ---------------- logging ---------------- */
 /* LOG() puts the line in a ring buffer and returns. One thread writes it to stderr, the /tmp log (lf) and the SD boot log (lf2), flushing each line.
@@ -135,8 +139,8 @@ static void aset(Anim *a, double to, double now, double dur) { a->from = aval(a,
 static void ainit(Anim *a, double v) { a->from = a->to = v; a->t0 = -1e9; a->dur = 1; }
 
 /* ---------------- data ---------------- */
-typedef struct { char *name, *path; int fav; } Game;
-typedef struct { char *name, *full, *cmd, *emu, *core, *gov, *exts; char *sub, *manu; int rel, tool; Game *g; int ng, cap; unsigned hue; } Sys;
+typedef struct { char *name, *path; int fav, save, plays; long last; long long size; } Game;   /* save: 0 none, 1 found */
+typedef struct { char *name, *full, *cmd, *emu, *core, *gov, *exts; char *sub, *manu; int rel, tool, saves_known, saves_done; Game *g; int ng, cap; } Sys;
 static Sys *sys; static int nsys;
 static const char *root1, *root2;
 
@@ -216,12 +220,11 @@ static void scan_dir(Sys *s, const char *root) {
         int dup = 0; for (int k = 0; k < s->ng; k++) if (!strcmp(s->g[k].name, nm)) { dup = 1; break; }
         if (dup) { LOG("dedupe %s: dropped %s", s->name, p); free(nm); continue; }
         if (s->ng == s->cap) { s->cap = s->cap ? s->cap * 2 : 64; s->g = realloc(s->g, s->cap * sizeof(Game)); }
-        s->g[s->ng].name = nm; s->g[s->ng].path = sdup(p); s->g[s->ng].fav = 0; s->ng++;
+        memset(&s->g[s->ng], 0, sizeof(Game)); s->g[s->ng].name = nm; s->g[s->ng].path = sdup(p); s->g[s->ng].size = -1; s->ng++;
     }
     closedir(d);
     load_favs(s, root, from);
 }
-static unsigned hash(const char *s) { unsigned h = 5381; while (*s) h = h * 33 + (unsigned char)*s++; return h; }
 static char *hidden_list; static int invert; static const char *tmpdir_ = "/tmp";
 /* HiddenSystems=a;b;c in es_settings.cfg (matches the system name or full name) */
 static int is_hidden(const char *name, const char *full) {
@@ -260,13 +263,13 @@ static void add_tools(void) {
             char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
             struct stat st; if (stat(p, &st) || S_ISDIR(st.st_mode)) continue;
             if (s.ng == s.cap) { s.cap = s.cap ? s.cap * 2 : 32; s.g = realloc(s.g, s.cap * sizeof(Game)); }
-            s.g[s.ng].name = strndup(e->d_name, l - 3); s.g[s.ng].path = sdup(p); s.g[s.ng].fav = 0; s.ng++;
+            memset(&s.g[s.ng], 0, sizeof(Game)); s.g[s.ng].name = strndup(e->d_name, l - 3); s.g[s.ng].path = sdup(p); s.g[s.ng].size = -1; s.ng++;
         }
         closedir(d);
     }
     if (!s.ng) { free(s.g); return; }
     qsort(s.g, s.ng, sizeof(Game), cmp_tool);
-    s.hue = 30; sys = realloc(sys, (nsys + 1) * sizeof(Sys)); sys[nsys++] = s;
+    sys = realloc(sys, (nsys + 1) * sizeof(Sys)); sys[nsys++] = s;
     LOG("tools: %d scripts from %s", s.ng, tr);
 }
 static void load_systems(const char *cfgpath) {
@@ -309,7 +312,6 @@ static void load_systems(const char *cfgpath) {
             }
             if (s.ng > 0) {
                 qsort(s.g, s.ng, sizeof(Game), cmpgame);
-                s.hue = hash(s.name) % 360;
                 sys = realloc(sys, (nsys + 1) * sizeof(Sys)); sys[nsys++] = s;
             }
         }
@@ -404,12 +406,6 @@ static int text(float fx, float fy, int sc, const char *s, int maxcols, float r,
     return n;
 }
 static int textlen(const char *s) { int n = 0; for (; *s; s++) if ((unsigned char)*s < 0x80 || (unsigned char)*s >= 0xC0) n++; return n; }
-static void hsv(unsigned hue, float s, float v, float *r, float *g, float *b) {
-    float h = hue / 60.0f; int i = (int)h; float f = h - i, p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
-    switch (i % 6) { case 0: *r=v;*g=t;*b=p; break; case 1: *r=q;*g=v;*b=p; break; case 2: *r=p;*g=v;*b=t; break;
-                     case 3: *r=p;*g=q;*b=v; break; case 4: *r=t;*g=p;*b=v; break; default: *r=v;*g=p;*b=q; }
-}
-
 /* ---------------- art (only the selected game's picture is in memory) ---------------- */
 static GLuint art_tex; static int art_w, art_h; static char *art_for;   /* art_for = path of game the texture belongs to */
 static Anim art_fade;
@@ -500,21 +496,18 @@ static void *inj_thread(void *a) {
 }
 static Uint64 g_start, g_freq;
 static double now_real(void) { return (SDL_GetPerformanceCounter() - g_start) * 1000.0 / g_freq; }
-/* ---------------- UI state ---------------- */
-/* Panels in flight: pl[npl-1] is the current one, the others are leaving. Each keeps its own selection and scroll (its own snapshot).
- * top=1: the panel is a card above the others (comes in from the right / leaves to the right); top=0: it is below (parallax, moves 28% to the left and fades). */
-typedef struct { int mode; /* 0 systems, 1 games */ int si; int sel; Anim x, scr, bar; int top; } Panel;
-#define MAXP 4
-static Panel pl[MAXP]; static int npl = 1;
-#define cur (pl[npl - 1])
-static double base_dx = 0, base_a = 1; /* the Start panel pushes the panels below it left and dims them */
-static int panels_sliding(double now) { for (int i = 0; i < npl; i++) if (!adone(&pl[i].x, now)) return 1; return 0; }
+/* ---------------- UI state ----------------
+ * Pages form a ring: 0..nsys-1 are the systems, nsys is Settings. Each page keeps its own selection and scroll.
+ * Only the current page is drawn: a page change slides the header text and fades the body. */
+typedef struct { int sel; Anim scr, bar; } List;
+static List *lists;          /* lists[nsys + 1] */
+static int page, back_page;
+static Anim hdr_x, body_a;
 static Anim launch_fade, boot_fade; static int launching, launch_s, launch_g;
-static int pend;               /* what the launch fade leads to: 0 game, 1 shut down, 2 reboot, 3 services */
-static int menu_open, menu_sel; static Anim menu_a, menu_bar;
-#define NMENU 8
-enum { M_OFF, M_REBOOT, M_SERV, M_VOL, M_BRI, M_WIFI, M_BT, M_BACK };
-static const char *menu_items[NMENU] = {"Shut down", "Reboot", "Services", "Volume", "Brightness", "Wi-Fi", "Bluetooth", "Back"};
+static int pend;               /* what the launch fade leads to: 0 game, else 1 + the Settings row (shut down, reboot, services) */
+static int sure;               /* Shut down was picked once: a second A powers off */
+enum { M_VOL, M_BRI, M_WIFI, M_BT, M_SERV, M_REBOOT, M_OFF, NSET };
+static const char *set_items[NSET] = {"Volume", "Light", "Wi-Fi", "Bluetooth", "Services", "Reboot", "Shut down"};
 static volatile int vol = -1, bri = -1, wifi_st = -1, bt_st = -1;
 static volatile sig_atomic_t want_restart;
 static void on_sig(int sg) { (void)sg; want_restart = 1; }
@@ -537,59 +530,57 @@ static int read_state(const char *name) {
     if (f) { if (fscanf(f, "%d", &v) != 1) v = -1; fclose(f); } return v;
 }
 static volatile int battery = -1; static char bat_path[PATH_MAX];
-static volatile int p_vol_steps, p_bri_steps, p_refresh, p_stop; static pthread_mutex_t pmx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t pcv = PTHREAD_COND_INITIALIZER; static pthread_t pth; static int pth_on;
-static double art_t_sel;       /* time of the last selection change in the current panel */
+static volatile int bat_state;       /* 0 on battery, 1 charging, 2 full */
+static volatile int usb_st;          /* 0 no computer, 1 linked, 2 sending or receiving */
+static volatile int usb_kbs, usb_up; /* transfer speed in kB/s and direction (1 = console to computer) */
+static volatile int free_mb = -1;    /* free space on the games card */
+static volatile int on_settings; static volatile int p_vol_steps, p_bri_steps, p_refresh, p_stop; static pthread_mutex_t pmx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t pcv = PTHREAD_COND_INITIALIZER; static pthread_t pth; static int pth_on;
+static double art_t_sel;       /* time of the last selection change */
+static void poll_wake(void) { pthread_mutex_lock(&pmx); pthread_cond_signal(&pcv); pthread_mutex_unlock(&pmx); }
 
-static int count_of(const Panel *p) { return p->mode == 0 ? nsys : sys[p->si].ng; }
-/* start position: selected row in the middle */
-static double scr_center(const Panel *p) {
-    int n = count_of(p); double t = p->sel - (VIS - 1) / 2.0;
-    double mx = n > VIS ? n - VIS : 0; return t < 0 ? 0 : t > mx ? mx : t;
+#define NPAGE (nsys + 1)
+static List *cl(void) { return &lists[page]; }
+static int count_of(void) { return page == nsys ? NSET : sys[page].ng; }
+static int in_games(void) { return page < nsys; }
+static const char *pname(int pg, char *b, size_t n) { if (pg == nsys) return "settings"; snprintf(b, n, "games:%s", sys[pg].name); return b; }
+static void trans_log(const char *kind, int tpg, const char *what, const char *reason, double now) {
+    char a[96], b[96]; LOG("transition: kind=%s from=%s to=%s %s reason=%s age=%.0fms sliding=%d", kind, pname(page, a, sizeof a), pname(tpg, b, sizeof b), what, reason, now_real() - now, !adone(&body_a, now));
 }
-/* while moving: the bar moves row by row; the list scrolls only when the bar gets within MARGIN rows of the window edge, by the minimum.
- * Starts from the current scroll TARGET (not the animated value), so holding a key keeps retargeting one smooth motion. */
+/* keep the selected row in view: the list scrolls only when the bar gets within MARGIN rows of the edge. Starts from the scroll TARGET, so holding a key stays one smooth motion. */
 #define MARGIN 1
-static double scr_target(const Panel *p) {
-    int n = count_of(p); double t = p->scr.to, mx = n > VIS ? n - VIS : 0;
+static double scr_target(const List *p, int n) {
+    double t = p->scr.to, mx = n > VIS ? n - VIS : 0;
     if (p->sel < t + MARGIN) t = p->sel - MARGIN;
     if (p->sel > t + VIS - 1 - MARGIN) t = p->sel - (VIS - 1 - MARGIN);
     return t < 0 ? 0 : t > mx ? mx : t;
 }
-static void panel_select(Panel *p, int sel, double now) {
-    int n = count_of(p); if (sel < 0) sel = 0; if (sel >= n) sel = n - 1;
+/* put a list on row sel with no motion, the row near the middle of the window */
+static void list_place(List *p, int sel, int n) {
+    double t = sel - (VIS - 1) / 2.0, mx = n > VIS ? n - VIS : 0;
+    p->sel = sel; ainit(&p->bar, sel); ainit(&p->scr, t < 0 ? 0 : t > mx ? mx : t);
+}
+static void list_select(int sel, double now) {
+    List *p = cl(); int n = count_of(); if (sel < 0) sel = 0; if (sel >= n) sel = n - 1;
     if (sel == p->sel) return;
-    p->sel = sel;
-    aset(&p->scr, scr_target(p), now, DUR_LIST); aset(&p->bar, sel, now, DUR_LIST);
-    if (p == &cur) art_t_sel = now;
-}
-static void panel_init(Panel *p, int mode, int si, int sel, double now, double fromx) {
-    memset(p, 0, sizeof *p); p->mode = mode; p->si = si; p->sel = sel;
-    ainit(&p->scr, 0); ainit(&p->bar, sel); p->scr.from = p->scr.to = scr_center(p);
-    ainit(&p->x, 0); if (fromx != 0) { p->x.from = fromx; p->x.to = 0; p->x.t0 = now; p->x.dur = DUR_SLIDE; }
-}
-/* change panel with a slide: dir +1 = new comes from the right */
-static const char *pname(int mode, int si, char *b, size_t n) { if (mode == 0) return "systems"; snprintf(b, n, "games:%s", sys[si].name); return b; }
-static void trans_log(const char *kind, const Panel *from, int tmode, int tsi, const char *what, const char *reason, double now) {
-    char a[96], b[96]; LOG("transition: kind=%s from=%s to=%s %s reason=%s age=%.0fms sliding=%d", kind, pname(from->mode, from->si, a, sizeof a), pname(tmode, tsi, b, sizeof b), what, reason, now_real() - now, panels_sliding(now));
-}
-/* ONE function for every panel change. dir +1 = deeper / next (IN): the new panel comes from the right over the old one (full width), the old one moves 28% left and fades.
- * dir -1 = back / previous (BACK): mirror: the current panel leaves to the right, the previous one comes from 28% left below it.
- * Panels that are still moving are retargeted from where they are (no jump); going back to a panel that is still leaving brings that same panel back (its own selection). */
-static void slide_to(const char *kind, int dir, int mode, int si, int sel, const char *reason, double now) {
-    trans_log(kind, &cur, mode, si, "started", reason, now);
-    Panel o = cur; o.top = dir < 0; aset(&o.x, dir > 0 ? -OUT_PX : (double)W, now, DUR_SLIDE);
-    Panel n; int k = -1;
-    for (int i = 0; i < npl - 1; i++) if (pl[i].mode == mode && (mode == 0 || pl[i].si == si)) k = i;
-    if (k >= 0) { n = pl[k]; for (int i = k; i < npl - 2; i++) pl[i] = pl[i + 1]; npl--; n.top = dir > 0; aset(&n.x, 0, now, DUR_SLIDE); }
-    else { panel_init(&n, mode, si, sel, now, 0); n.top = dir > 0; ainit(&n.x, dir > 0 ? (double)W : -OUT_PX); aset(&n.x, 0, now, DUR_SLIDE); }
-    Panel keep[MAXP]; int nk = 0; for (int i = 0; i < npl - 1; i++) keep[nk++] = pl[i];
-    if (nk > MAXP - 2) { memmove(keep, keep + 1, (nk - 1) * sizeof keep[0]); nk--; }
-    keep[nk++] = o; keep[nk++] = n; memcpy(pl, keep, nk * sizeof keep[0]); npl = nk;
+    p->sel = sel; sure = 0;
+    aset(&p->scr, scr_target(p, n), now, DUR_LIST); aset(&p->bar, sel, now, DUR_LIST);
     art_t_sel = now;
 }
-static void do_launch(double now) {
-    if (cur.mode != 1 || launching) return;
-    launching = 1; pend = 0; launch_s = cur.si; launch_g = cur.sel; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, DUR_LAUNCH);
+/* ONE function for every page change. dir +1/-1: the header text comes from the right/left; 0: only the body fades. */
+static void go(const char *kind, int tpg, int dir, const char *reason, double now) {
+    trans_log(kind, tpg, "started", reason, now);
+    int was_set = page == nsys;
+    page = tpg; sure = 0;
+    int is_set = page == nsys;
+    if (is_set != was_set) { on_settings = is_set; if (is_set) p_refresh = 1; poll_wake(); }
+    ainit(&body_a, 0); aset(&body_a, 1, now, DUR_PAGE);
+    ainit(&hdr_x, 0); if (dir) { hdr_x.from = dir > 0 ? 140 : -140; hdr_x.to = 0; hdr_x.t0 = now; hdr_x.dur = DUR_PAGE; }
+    art_t_sel = now;
+}
+static void settings_toggle(double now) { /* Start: to Settings, and back to where you were */
+    if (page == nsys) { if (back_page != nsys) go("back", back_page, -1, "leave-settings", now); return; }
+    back_page = page; if (lists[nsys].sel) list_place(&lists[nsys], 0, NSET);
+    go("in", nsys, 1, "open-settings", now);
 }
 
 /* battery percent (called from the poll thread only) */
@@ -613,12 +604,59 @@ static int bat_read(void) {
     if (v > 100) v = 100;
     return v;
 }
-/* Poll thread: everything that touches sysfs, /tmp files or runs a command. The render thread only reads the ints. */
+static int read_word(const char *path, char *o, int n) {
+    FILE *f = fopen(path, "r"); o[0] = 0; if (!f) return 0; if (fgets(o, n, f)) o[strcspn(o, "\n")] = 0; fclose(f); return o[0] != 0;
+}
+/* "Charging" / "Full" / "Discharging" next to the capacity file */
+static int chg_read(void) {
+    if (bat_path[0] == '-' && !bat_path[1]) return 0;
+    char p[PATH_MAX], w[32]; const char *sl = strrchr(bat_path, '/');
+    snprintf(p, sizeof p, "%.*sstatus", sl ? (int)(sl - bat_path + 1) : 0, bat_path);
+    read_word(p, w, sizeof w);
+    return !strcmp(w, "Charging") ? 1 : !strcmp(w, "Full") ? 2 : 0;
+}
+static long long read_ll(const char *p) { char w[32]; return read_word(p, w, sizeof w) ? atoll(w) : -1; }
+/* USB link to a computer: the device controller says "configured"; bytes on usb0 give the speed. */
+static int usb_read(double now_ms) {
+    static char udc[PATH_MAX]; static long long rx0 = -1, tx0 = -1; static double t0;
+    if (!udc[0]) {
+        const char *e = getenv("R36_UDC");
+        if (e) snprintf(udc, sizeof udc, "%s", e);
+        else { DIR *d = opendir("/sys/class/udc"); struct dirent *de;
+            while (d && (de = readdir(d))) if (de->d_name[0] != '.') { snprintf(udc, sizeof udc, "/sys/class/udc/%s/state", de->d_name); break; }
+            if (d) closedir(d); }
+    }
+    char w[32] = ""; if (udc[0]) read_word(udc, w, sizeof w);
+    int st = !strcmp(w, "configured"), kbs = 0, up = 0;
+    if (st) {
+        const char *nd = getenv("R36_NETDEV") ? getenv("R36_NETDEV") : "/sys/class/net/usb0";
+        char p[PATH_MAX]; snprintf(p, sizeof p, "%s/statistics/rx_bytes", nd); long long rx = read_ll(p);
+        snprintf(p, sizeof p, "%s/statistics/tx_bytes", nd); long long tx = read_ll(p);
+        if (rx0 >= 0 && rx >= 0 && tx >= 0 && now_ms > t0 + 100) {
+            double dt = (now_ms - t0) / 1000.0, r = (rx - rx0) / dt / 1000.0, s = (tx - tx0) / dt / 1000.0;
+            if (r + s >= 100) { st = 2; up = s > r; kbs = (int)(up ? s : r); }   /* below 100 kB/s it is only background traffic */
+        }
+        rx0 = rx; tx0 = tx; t0 = now_ms;
+    } else rx0 = tx0 = -1;
+    int ch = st != usb_st || kbs / 100 != usb_kbs / 100 || up != usb_up;
+    usb_st = st; usb_kbs = kbs; usb_up = up;
+    return ch;
+}
+static int free_read(void) {
+    struct statvfs v; const char *p = root2 && root2[0] && !access(root2, F_OK) ? root2 : root1;
+    if (statvfs(p, &v)) return -1;
+    return (int)((unsigned long long)v.f_bavail * v.f_frsize / 1000000ULL);
+}
+
+/* Poll thread: everything that touches sysfs, /tmp files or runs a command. The render thread only reads the ints.
+ * It wakes the render thread only when a shown value changed, so an idle menu draws nothing. */
 static void *poll_thread(void *arg) {
-    (void)arg; double last_bat = -1e9, last_hw = -1e9;
+    (void)arg; double last_bat = -1e9, last_hw = -1e9, last_usb = -1e9, last_free = -1e9;
     for (;;) {
         double t0 = wall_ms(); int ch = 0;
-        if (t0 - last_bat >= 5000) { int v = bat_read(); if (v != battery) { battery = v; ch = 1; } last_bat = t0; }
+        if (t0 - last_bat >= 2000) { int v = bat_read(), c = chg_read(); if (v != battery || c != bat_state) { battery = v; bat_state = c; ch = 1; } last_bat = t0; }
+        if (t0 - last_usb >= 900) { ch |= usb_read(t0); last_usb = t0; }
+        if (t0 - last_free >= 30000) { int v = free_read(); if (v != free_mb) { free_mb = v; ch = 1; } last_free = t0; }
         { int w = read_state("es-wifi-state"), b = read_state("es-bt-state"); if (w != wifi_st || b != bt_st) { wifi_st = w; bt_st = b; ch = 1; } }
         while (p_vol_steps) { int d = p_vol_steps > 0 ? 1 : -1; p_vol_steps -= d; double a = wall_ms();
             run_fg(d > 0 ? envcmd("R36_VOL_UP", "amixer -q sset Master 5%+") : envcmd("R36_VOL_DOWN", "amixer -q sset Master 5%-"));
@@ -630,7 +668,7 @@ static void *poll_thread(void *arg) {
             if (r == 1) { vol = run_get(envcmd("R36_VOL_GET", "amixer sget Master | awk -F'[][]' '/%/ {gsub(\"%\",\"\",$2); print $2; exit}'")); bri = run_get(envcmd("R36_BRI_GET", "brightnessctl -m | cut -d, -f4 | tr -d %")); ch = 1; }
             else usleep(1000000); /* after a toggle: give the status daemon a moment, then re-read the state files */
             { int w = read_state("es-wifi-state"), b = read_state("es-bt-state"); if (w != wifi_st || b != bt_st) { wifi_st = w; bt_st = b; ch = 1; } } }
-        if (menu_open && t0 - last_hw >= 1000) { /* the hardware keys change the volume outside the menu (ogage): show the real value while the menu is open */
+        if (on_settings && t0 - last_hw >= 1000) { /* the hardware keys change the volume outside the menu (ogage): show the real value while Settings is shown */
             int v = run_get(envcmd("R36_VOL_GET", "amixer sget Master | awk -F'[][]' '/%/ {gsub(\"%\",\"\",$2); print $2; exit}'")), b = run_get(envcmd("R36_BRI_GET", "brightnessctl -m | cut -d, -f4 | tr -d %"));
             if (v != vol || b != bri) { vol = v; bri = b; ch = 1; } last_hw = t0; }
         if (ch) push_wake();
@@ -640,35 +678,139 @@ static void *poll_thread(void *arg) {
     }
     return NULL;
 }
-static void poll_wake(void) { pthread_mutex_lock(&pmx); pthread_cond_signal(&pcv); pthread_mutex_unlock(&pmx); }
 /* left/right in the Volume and Brightness rows: the poll thread runs the command and reads the new value back */
-static void menu_adjust(int row, int dir) {
+static void set_adjust(int row, int dir) {
     if (row == M_VOL) p_vol_steps += dir;
     else if (row == M_BRI) { if (dir < 0 && bri >= 0 && bri <= 5) return; /* never turn the screen fully dark */ p_bri_steps += dir; }
     else return;
     poll_wake();
 }
-static void menu_show(int on, double now) {
-    menu_open = on; if (on) { menu_sel = 0; ainit(&menu_bar, 0); p_refresh = 1; poll_wake(); }
-    { char a[96]; LOG("transition: kind=%s from=%s to=%s started reason=start-panel age=%.0fms sliding=%d", on ? "modal-open" : "modal-close", on ? pname(cur.mode, cur.si, a, sizeof a) : "startmenu", on ? "startmenu" : pname(cur.mode, cur.si, a, sizeof a), now_real() - now, !adone(&menu_a, now)); }
-    aset(&menu_a, on ? 1 : 0, now, DUR_MENU); /* modal: fade in and out in place */
-}
-static void menu_pick(double now) {
-    if (menu_sel == M_BACK) { menu_show(0, now); return; }
-    if (menu_sel == M_WIFI || menu_sel == M_BT) {
-        run_bg(menu_sel == M_WIFI ? envcmd("R36_CMD_WIFI", "/usr/local/bin/toggle_wifi.sh") : envcmd("R36_CMD_BT", "/usr/local/bin/toggle_bt.sh"));
-        LOG("toggle: %s", menu_items[menu_sel]); p_refresh = 2; poll_wake(); return; /* state file is re-read in 1 s, then every 2 s */
+static void set_pick(double now) {
+    int row = lists[nsys].sel;
+    if (row == M_WIFI || row == M_BT) {
+        run_bg(row == M_WIFI ? envcmd("R36_CMD_WIFI", "/usr/local/bin/toggle_wifi.sh") : envcmd("R36_CMD_BT", "/usr/local/bin/toggle_bt.sh"));
+        LOG("toggle: %s", set_items[row]); p_refresh = 2; poll_wake(); return; /* state file is re-read in 1 s, then every 2 s */
     }
-    if (menu_sel == M_VOL || menu_sel == M_BRI) return;
-    if (menu_sel < 2) led_status(1);   /* Shut down, Reboot */
-    launching = 1; pend = menu_sel + 1; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, DUR_LAUNCH + (menu_sel < 2 ? 280 : 0));
+    if (row == M_VOL || row == M_BRI) return;
+    if (row == M_OFF && !sure) { sure = 1; LOG("settings: shut down asked, press again"); return; }
+    if (row == M_OFF || row == M_REBOOT) led_status(1);
+    launching = 1; pend = row + 1; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, DUR_LAUNCH + (row != M_SERV ? 280 : 0));
+}
+static void do_launch(double now) {
+    if (!in_games() || launching) return;
+    launching = 1; pend = 0; launch_s = page; launch_g = lists[page].sel; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, DUR_LAUNCH);
+}
+
+/* ---- details of the games: size, saves, plays ---- */
+static long long file_size(const char *path, int depth) { /* a .cue or .m3u is a small list: add up the files it names */
+    struct stat st; if (stat(path, &st)) return -1;
+    const char *d = strrchr(path, '.'); long long sum = st.st_size;
+    if (depth < 2 && d && (!strcasecmp(d, ".cue") || !strcasecmp(d, ".m3u")) && st.st_size < 65536) {
+        FILE *f = fopen(path, "r"); char l[1024];
+        while (f && fgets(l, sizeof l, f)) {
+            char *a = l, *b; l[strcspn(l, "\r\n")] = 0; while (*a == ' ' || *a == '\t') a++;
+            if (!strcasecmp(d, ".cue")) { if (strncasecmp(a, "FILE", 4)) continue; a = strchr(a, '"'); if (!a) continue; a++; b = strchr(a, '"'); if (!b) continue; *b = 0; }
+            else if (!*a || *a == '#') continue;
+            char p[PATH_MAX]; const char *sl = strrchr(path, '/'); snprintf(p, sizeof p, "%.*s%s", sl ? (int)(sl - path + 1) : 0, path, a);
+            long long z = file_size(p, depth + 1); if (z > 0) sum += z;
+        }
+        if (f) fclose(f);
+    }
+    return sum;
+}
+/* does file name fn belong to a save of the ROM with stem (name without extension)? */
+static int save_ext(const char *fn) { const char *e = strrchr(fn, '.'); return e && (!strcmp(e, ".srm") || !strcmp(e, ".sav") || !strcmp(e, ".mcr") || !strncmp(e, ".state", 6) || !strcmp(e, ".auto") || !strcmp(e, ".png")); }
+static int is_save_of(const char *fn, const char *stem) {
+    size_t n = strlen(stem); if (strncmp(fn, stem, n) || fn[n] != '.') return 0;
+    const char *e = fn + n + 1;
+    return !strcmp(e, "srm") || !strcmp(e, "sav") || !strcmp(e, "mcr") || !strncmp(e, "state", 5);
+}
+static void save_dir(Sys *s, const char *dir, int depth) {
+    DIR *d = opendir(dir); if (!d) return; struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (!strchr(e->d_name, '.') || e->d_type == DT_DIR) { if (depth > 0) { char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name); save_dir(s, p, depth - 1); } continue; }
+        if (!save_ext(e->d_name)) continue;
+        for (int i = 0; i < s->ng; i++) if (!s->g[i].save && is_save_of(e->d_name, s->g[i].name)) s->g[i].save = 1;
+    }
+    closedir(d);
+}
+/* once per system, the first time it is shown. Only RetroArch saves can be matched to a ROM name; other emulators show "-". */
+static void saves_scan(Sys *s) {
+    if (s->saves_done) return; s->saves_done = 1;
+    s->saves_known = !s->tool && (strstr(s->cmd, "retroarch") || !strncmp(s->emu, "retroarch", 9)); if (!s->saves_known) return;
+    double t0 = wall_ms();
+    const char *dirs = getenv("R36_SAVEDIRS") ? getenv("R36_SAVEDIRS") : "/home/ark/.config/retroarch/saves:/home/ark/.config/retroarch/states:/home/ark/.config/retroarch32/saves:/home/ark/.config/retroarch32/states";
+    while (*dirs) {
+        const char *c = strchr(dirs, ':'); size_t n = c ? (size_t)(c - dirs) : strlen(dirs);
+        char p[PATH_MAX]; snprintf(p, sizeof p, "%.*s", (int)n, dirs); save_dir(s, p, 0); size_t l = strlen(p);
+        snprintf(p + l, sizeof p - l, "/%s", s->sub); save_dir(s, p, 1);        /* sorted by content folder, then by core */
+        dirs += n + (c ? 1 : 0);
+    }
+    { char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", root1, s->sub); save_dir(s, p, 0); snprintf(p, sizeof p, "%s/%s", root2, s->sub); save_dir(s, p, 0); }
+    LOG("saves: %s scanned in %.0fms", s->name, wall_ms() - t0);
+}
+/* <root>/.r36menu-state: where the user is. "page<TAB>name", "back<TAB>name" (the page under Settings), "set<TAB>row" (the Settings cursor), "sel<TAB>system<TAB>game path". */
+static const char *page_key(int pg) { return pg == nsys ? "settings" : sys[pg].name; }
+static int page_of(const char *k) { if (!strcmp(k, "settings")) return nsys; for (int i = 0; i < nsys; i++) if (!strcmp(sys[i].name, k)) return i; return -1; }
+/* power: shutting down or rebooting from Settings. Next start shows the page under Settings, not the Shut down row. */
+static void state_save(int power) {
+    static char *last; char *buf = NULL; size_t len = 0; if (!lists) return;
+    FILE *m = open_memstream(&buf, &len); if (!m) return;
+    fprintf(m, "page\t%s\nback\t%s\n", page_key(power && page == nsys ? back_page : page), page_key(back_page));
+    fprintf(m, "set\t%d\n", power ? 0 : lists[nsys].sel);
+    for (int i = 0; i < nsys; i++) if (lists[i].sel > 0 && lists[i].sel < sys[i].ng) fprintf(m, "sel\t%s\t%s\n", sys[i].name, sys[i].g[lists[i].sel].path);
+    fclose(m);
+    if (last && !strcmp(last, buf)) { free(buf); return; }
+    char pp[PATH_MAX], tp[PATH_MAX + 8]; snprintf(pp, sizeof pp, "%s/.r36menu-state", root1); snprintf(tp, sizeof tp, "%s.new", pp);
+    FILE *f = fopen(tp, "w"); if (!f) { free(buf); return; }
+    int ok = fputs(buf, f) >= 0; ok = !fflush(f) && !fsync(fileno(f)) && ok; fclose(f);
+    if (ok && !rename(tp, pp)) { free(last); last = buf; } else free(buf);
+}
+static void state_load(void) {
+    char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/.r36menu-state", root1); FILE *f = fopen(pp, "r"); if (!f) return;
+    char l[PATH_MAX + 128];
+    while (fgets(l, sizeof l, f)) {
+        l[strcspn(l, "\n")] = 0; char *a = strchr(l, '\t'); if (!a) continue; *a++ = 0;
+        if (!strcmp(l, "page") || !strcmp(l, "back")) { int pg = page_of(a); if (pg >= 0) *(l[0] == 'p' ? &page : &back_page) = pg; }
+        else if (!strcmp(l, "set")) { int r = atoi(a); if (r >= 0 && r < NSET) list_place(&lists[nsys], r, NSET); }
+        else if (!strcmp(l, "sel")) {
+            char *b = strchr(a, '\t'); if (!b) continue; *b++ = 0; int i = page_of(a); if (i < 0 || i >= nsys) continue;
+            for (int g = 0; g < sys[i].ng; g++) if (!strcmp(sys[i].g[g].path, b)) { list_place(&lists[i], g, sys[i].ng); break; }
+        }
+    }
+    fclose(f);
+}
+/* <root>/.r36menu-plays: one line per game "count<TAB>epoch<TAB>path" */
+static void plays_path(char *o, size_t n) { snprintf(o, n, "%s/.r36menu-plays", root1); }
+static void plays_load(void) {
+    char pp[PATH_MAX]; plays_path(pp, sizeof pp); FILE *f = fopen(pp, "r"); if (!f) return;
+    char l[PATH_MAX + 64];
+    while (fgets(l, sizeof l, f)) {
+        l[strcspn(l, "\n")] = 0; char *a = strchr(l, '\t'); if (!a) continue; char *b = strchr(a + 1, '\t'); if (!b) continue; b++;
+        for (int i = 0; i < nsys; i++) for (int g = 0; g < sys[i].ng; g++) if (!strcmp(sys[i].g[g].path, b)) { sys[i].g[g].plays = atoi(l); sys[i].g[g].last = atol(a + 1); }
+    }
+    fclose(f);
+}
+static void plays_add(const char *path) {
+    char pp[PATH_MAX], tp[PATH_MAX + 8]; plays_path(pp, sizeof pp); snprintf(tp, sizeof tp, "%s.new", pp);
+    FILE *o = fopen(tp, "w"); if (!o) { LOG("plays: cannot write %s", tp); return; }
+    FILE *f = fopen(pp, "r"); char l[PATH_MAX + 64]; int count = 0;
+    while (f && fgets(l, sizeof l, f)) {
+        char *a = strchr(l, '\t'), *b = a ? strchr(a + 1, '\t') : NULL; if (!b) continue;
+        size_t n = strcspn(b + 1, "\n");
+        if (strlen(path) == n && !strncmp(b + 1, path, n)) count = atoi(l); else fputs(l, o);
+    }
+    if (f) fclose(f);
+    fprintf(o, "%d\t%ld\t%s\n", count + 1, (long)time(NULL), path);
+    fflush(o); fsync(fileno(o)); fclose(o); if (rename(tp, pp)) LOG("plays: rename failed");
 }
 
 /* render thread, once per frame: request the picture, take the ready buffer, upload one chunk. Never while an animation runs, never before the selection rested 120 ms. */
-static int art_pending(void) { return cur.mode == 1 && !launching && (!art_for || strcmp(art_for, sys[cur.si].g[cur.sel].path)); }
+static int art_pending(void) { return in_games() && !launching && (!art_for || strcmp(art_for, sys[page].g[lists[page].sel].path)); }
 static void art_step(double now, int animating) {
     if (!art_pending() || animating || now - art_t_sel < 120) return;
-    const char *want = sys[cur.si].g[cur.sel].path;
+    const char *want = sys[page].g[lists[page].sel].path;
     if (up_px && strcmp(up_path, want)) { if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; } free(up_px); up_px = NULL; free(up_path); up_path = NULL; }
     if (!up_px) {
         char *rp = NULL; unsigned char *rx = NULL; int rw = 0, rh = 0, ready = 0; double rms = 0;
@@ -705,107 +847,118 @@ static void set_clip(int on) {
     if (on) { glEnable(GL_SCISSOR_TEST); glScissor(0, (int)((H - (LY + VIS * RH)) * (float)dh / H), dw, (int)(VIS * RH * (float)dh / H)); }
     else glDisable(GL_SCISSOR_TEST);
 }
-static void wrap2(const char *s, char *l1, char *l2, int cols) {
-    int n = (int)strlen(s); l1[0] = l2[0] = 0;
-    if (n <= cols) { strcpy(l1, s); return; }
-    int cut = cols; while (cut > cols / 2 && s[cut] != ' ') cut--;
-    if (s[cut] != ' ') cut = cols;
-    snprintf(l1, cols + 1, "%.*s", cut, s);
-    while (s[cut] == ' ') cut++;
-    snprintf(l2, 128, "%s", s + cut);
+/* grayscale only: v is the gray level 0..1 */
+static void box(float x, float y, float w, float h, float v, float a) { rect(x, y, w, h, v, v, v, a); }
+static void label(float x, float y, int sc, const char *s, int cols, float v, float a) { text(x, y, sc, s, cols, v, v, v, a); }
+static void rlabel(float right, float y, int sc, const char *s, float v, float a) { text(right - textlen(s) * 8 * sc, y, sc, s, 0, v, v, v, a); }
+
+static const char *page_name(int pg, char *o, size_t n) { /* short upper-case name for the header: "GBA", "SETTINGS" */
+    const char *s = pg == nsys ? "settings" : sys[pg].name; size_t k = 0;
+    for (; s[k] && k + 1 < n; k++) o[k] = s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k];
+    o[k] = 0; return o;
 }
-static void draw_panel(const Panel *p, double now) {
-    double ox = aval(&p->x, now); float pa = p->top ? 1.0f : 1.0f - (ox < 0 ? (float)(-ox) / (float)OUT_PX : 0.0f); if (pa < 0) pa = 0; if (pa > 1) pa = 1;
-    ox += base_dx; pa *= (float)base_a;
-    if (pa <= 0.003f) return;
-    if (p->top && fabs(ox) > 0.5) { rect((float)ox, 0, W, H, 0.055f, 0.065f, 0.09f, 1); flush(atlas, GL_NEAREST); } /* a card: opaque over its own width only, so the panel below shows beside it */
-    float ar, ag, ab; unsigned hue = p->mode == 1 ? sys[p->si].hue : 210; hsv(hue, 0.55f, 0.85f, &ar, &ag, &ab);
-    int n = count_of(p); float fx = (float)ox;
-    /* header */
-    char hb[160];
-    if (p->mode == 1) {
-        const char *t = sys[p->si].full; int sc = textlen(t) <= 16 ? 3 : 2;
-        text(fx + 20, sc == 3 ? 18 : 26, sc, t, sc == 3 ? 16 : 24, 1, 1, 1, pa);
-        snprintf(hb, sizeof hb, "%d game%s", n, n == 1 ? "" : "s");
-    } else { text(fx + 20, 18, 3, "R36 Menu", 20, 1, 1, 1, pa); snprintf(hb, sizeof hb, "%d systems", n); }
-    text(fx + W - 16 - textlen(hb) * 16, 26, 2, hb, 0, 0.62f, 0.66f, 0.74f, pa);
-    rect(fx + 12, 54, W - 24, 2, ar, ag, ab, 0.9f * pa);
-    flush(atlas, GL_NEAREST);
-    /* list (clipped to the list area) */
-    set_clip(1);
+static void draw_header(double now) {
+    float dx = (float)aval(&hdr_x, now);
+    {
+        char a[40], b[48], c[48];
+        page_name(page, a, sizeof a); int sc = textlen(a) <= 14 ? 3 : 2;
+        rlabel(W / 2 + textlen(a) * 4 * sc + dx, sc == 3 ? 30 : 34, sc, a, 1, 1);
+        if (NPAGE > 1) {
+            page_name((page + NPAGE - 1) % NPAGE, a, sizeof a); snprintf(b, sizeof b, "L %.10s", a); label(8 + dx, 35, 2, b, 0, 0.4f, 1);
+            page_name((page + 1) % NPAGE, a, sizeof a); snprintf(c, sizeof c, "%.10s R", a); rlabel(W - 8 + dx, 35, 2, c, 0.4f, 1);
+        }
+    }
+    box(8, 58, W - 16, 1, 0.27f, 1);   /* the divider never moves */
+    flush(atlas, GL_NEAREST);          /* before the list turns on its clip area */
+}
+static void ago(long t, char *o, size_t n) {
+    long d = (long)time(NULL) - t;
+    if (t <= 0) snprintf(o, n, "never"); else if (d < -60) snprintf(o, n, "-");   /* the console clock went back */
+    else if (d < 3600) snprintf(o, n, "just now"); else if (d < 86400) snprintf(o, n, "%ld h ago", d / 3600);
+    else if (d < 2 * 86400) snprintf(o, n, "yesterday"); else if (d < 365 * 86400L) snprintf(o, n, "%ld days ago", d / 86400); else snprintf(o, n, "long ago");
+}
+static void sizestr(long long z, char *o, size_t n) {
+    if (z < 0) snprintf(o, n, "-"); else if (z >= 1000000000LL) snprintf(o, n, "%.2f GB", z / 1e9);
+    else if (z >= 1000000) snprintf(o, n, "%.1f MB", z / 1e6); else snprintf(o, n, "%lld kB", (z + 999) / 1000);
+}
+static void draw_body(double now) {
+    float pa = (float)aval(&body_a, now); if (pa <= 0.003f) return;
+    List *p = cl(); int n = count_of(); int games = in_games();
     double scr = aval(&p->scr, now), bar = aval(&p->bar, now);
-    rect(fx + LX, LY + (float)(bar - scr) * RH + 1, LW, RH - 2, ar * 0.55f, ag * 0.55f, ab * 0.55f, 0.95f * pa);
+    int lw = games ? LW : W - 16;
+    set_clip(1);
+    box(LX, LY + (float)(bar - scr) * RH, lw, RH - 2, 1, pa);
     int i0 = (int)floor(scr) - 1; if (i0 < 0) i0 = 0;
     for (int i = i0; i < n && i <= scr + VIS + 1; i++) {
-        float y = LY + (float)(i - scr) * RH + (RH - 16) / 2.0f;
-        double d = fabs(i - bar); float k = d >= 1 ? 0 : 1 - (float)d, g = 0.68f + 0.32f * k;
-        if (p->mode == 0) {
-            char cnt[16]; snprintf(cnt, sizeof cnt, "%d", sys[i].ng); int cl = (int)strlen(cnt);
-            text(fx + LX + 14, y, 2, sys[i].full, LW / 16 - 3 - cl - 1, g, g, g, pa);
-            text(fx + LX + LW - 8 - cl * 16, y, 2, cnt, 0, 0.6f + 0.2f * k, 0.65f + 0.2f * k, 0.72f + 0.2f * k, pa);
-        } else if (sys[p->si].g[i].fav) { text(fx + LX + 6, y, 2, "*", 1, 1, 0.82f, 0.25f, pa); text(fx + LX + 28, y, 2, sys[p->si].g[i].name, LW / 16 - 2, g, g, g, pa); }
-        else text(fx + LX + 14, y, 2, sys[p->si].g[i].name, LW / 16 - 1, g, g, g, pa);
+        float y = LY + (float)(i - scr) * RH + 3;
+        int on = fabs(i - bar) < 0.5; float fg = on ? 0.0f : 0.67f, dim = on ? 0.0f : 0.4f;
+        const char *name; char val[32] = "";
+        if (page == nsys) {
+            name = set_items[i];
+            if (i == M_VOL || i == M_BRI) { int v = i == M_VOL ? vol : bri; if (v >= 0) snprintf(val, sizeof val, "< %d%% >", v); else snprintf(val, sizeof val, "< ? >"); }
+            else if (i == M_WIFI || i == M_BT) { int st = i == M_WIFI ? wifi_st : bt_st; snprintf(val, sizeof val, "%s", st < 0 ? "?" : st == 0 ? "off" : "on"); }
+            else if (i == M_OFF && sure) snprintf(val, sizeof val, "press %s again", invert ? "B" : "A");
+        } else {
+            const Game *g = &sys[page].g[i]; name = g->name;
+            char mk[4] = {g->fav ? '*' : ' ', g->save ? 'S' : ' ', 0};
+            if (g->fav || g->save) rlabel(LX + LW - 8, y, 2, mk, dim, pa);
+        }
+        label(LX + 8, y, 2, name, games ? (sys[page].g[i].fav || sys[page].g[i].save ? 21 : 23) : (lw - 24) / 16 - (int)strlen(val), fg, pa);
+        if (val[0]) rlabel(LX + lw - 8, y, 2, val, dim, pa);
     }
     flush(atlas, GL_NEAREST);
     set_clip(0);
-    /* scroll bar */
-    if (n > VIS) {
-        float th = (float)VIS / n * VIS * RH, ty = LY + (float)(scr / (n - VIS)) * (VIS * RH - th);
-        rect(fx + LX + LW + 3, LY, 3, VIS * RH, 1, 1, 1, 0.10f * pa);
-        rect(fx + LX + LW + 3, ty, 3, th, ar, ag, ab, 0.9f * pa);
+    box(8, 456, W - 16, 1, 0.27f, pa);
+    if (!games) {
+        if (free_mb >= 0) { char fr[32]; if (free_mb >= 10000) snprintf(fr, sizeof fr, "FREE %.1f GB", free_mb / 1000.0); else snprintf(fr, sizeof fr, "FREE %d MB", free_mb); label(8, 462, 2, fr, 0, 0.4f, pa); }
+        flush(atlas, GL_NEAREST); return;
     }
-    /* art box (placeholder; the picture is drawn later, on top) */
-    float pr, pg, pb;
-    if (p->mode == 1) hsv(hash(sys[p->si].g[p->sel].name) % 360, 0.45f, 0.42f, &pr, &pg, &pb); else hsv(hue, 0.5f, 0.4f, &pr, &pg, &pb);
-    rect(fx + AX, AY, AW, AH, pr, pg, pb, pa);
-    { const char *src = p->mode == 1 ? sys[p->si].g[p->sel].name : sys[p->sel].full; char L[2] = {src[0] ? src[0] : '?', 0};
-      if (L[0] >= 'a' && L[0] <= 'z') L[0] -= 32;
-      text(fx + AX + AW / 2 - 24, AY + AH / 2 - 24, 6, L, 1, 1, 1, 1, 0.55f * pa); }
-    char pos[48]; snprintf(pos, sizeof pos, "%d / %d", n ? p->sel + 1 : 0, n);
-    text(fx + AX + AW / 2 - textlen(pos) * 8, AY + AH + 12, 2, pos, 0, 0.62f, 0.66f, 0.74f, pa);
-    /* footer: selected name (2 lines max) + key hints */
-    rect(fx + 12, 398, W - 24, 1, 1, 1, 1, 0.12f * pa);
-    char l1[130], l2[130];
-    const char *sn = p->mode == 1 ? sys[p->si].g[p->sel].name : sys[p->sel].full;
-    wrap2(sn, l1, l2, 38);
-    text(fx + 20, 404, 2, l1, 38, 1, 1, 1, pa);
-    if (l2[0]) text(fx + 20, 424, 2, l2, 38, 0.8f, 0.8f, 0.8f, pa);
-    { char hint[64]; const char *ya = invert ? "B" : "A", *yb = invert ? "A" : "B";
-      if (p->mode == 1) snprintf(hint, sizeof hint, "%s Play %s Back L/R Sys Start Menu", ya, yb); else snprintf(hint, sizeof hint, "%s Open  Start Menu", ya);
-      text(fx + 20, 454, 2, hint, 38, 0.5f, 0.55f, 0.62f, pa); }
+    if (n > VIS) {
+        float tr = VIS * RH, th = (float)VIS / n * tr; if (th < 20) th = 20;
+        box(414, LY, 2, tr, 0.13f, pa); box(414, LY + (float)(scr / (n - VIS)) * (tr - th), 2, th, 0.8f, pa);
+    }
+    /* cover box (placeholder; the picture is drawn later, on top) and the details of the selected game */
+    Sys *s = &sys[page]; Game *g = &s->g[p->sel];
+    if (g->size == -1) { g->size = file_size(g->path, 0); if (g->size < 0) g->size = -2; }   /* one stat per game, the first time it is selected */
+    box(AX, AY, AW, AH, 0.2f, pa);
+    { char L[2] = {g->name[0] ? g->name[0] : '?', 0}; if (L[0] >= 'a' && L[0] <= 'z') L[0] -= 32; label(AX + AW / 2 - 32, AY + AH / 2 - 32, 8, L, 1, 0.4f, pa); }
+    char v[5][32]; static const char *k[5] = {"size", "card", "played", "last", "save"};
+    sizestr(g->size, v[0], sizeof v[0]);
+    snprintf(v[1], sizeof v[1], "%s", s->tool ? "-" : root2 && root2[0] && !strncmp(g->path, root2, strlen(root2)) && g->path[strlen(root2)] == '/' ? "games" : "system");
+    if (g->plays) snprintf(v[2], sizeof v[2], "%d time%s", g->plays, g->plays == 1 ? "" : "s"); else snprintf(v[2], sizeof v[2], "never");
+    ago(g->last, v[3], sizeof v[3]);
+    snprintf(v[4], sizeof v[4], "%s", !s->saves_known ? "-" : g->save ? "yes" : "none");
+    for (int i = 0; i < 5; i++) { label(AX, 282 + i * 22, 2, k[i], 0, 0.4f, pa); rlabel(W - 8, 282 + i * 22, 2, v[i], 0.8f, pa); }
+    char pos[48]; snprintf(pos, sizeof pos, "%d/%d", p->sel + 1, n); label(8, 462, 2, pos, 0, 0.8f, pa);
+    rlabel(W - 8, 462, 2, "* favorite  S save", 0.4f, pa);
     flush(atlas, GL_NEAREST);
 }
-static void draw_art(const Panel *p, double now) {
-    if (p->mode != 1 || !art_tex || !art_for || strcmp(art_for, sys[p->si].g[p->sel].path)) return;
-    double ox = aval(&p->x, now) + base_dx; float pa = p->top ? 1.0f : 1.0f - (aval(&p->x, now) < 0 ? (float)(-aval(&p->x, now)) / (float)OUT_PX : 0.0f); pa *= (float)base_a; if (pa < 0.003f) return;
+static void draw_art(double now) {
+    if (!in_games() || !art_tex || !art_for || strcmp(art_for, sys[page].g[lists[page].sel].path)) return;
+    float pa = (float)aval(&body_a, now); if (pa < 0.003f) return;
     double f = aval(&art_fade, now); float sc = 0.95f + 0.05f * (float)f;
     float w = AW, h = AH, ratio = (float)art_w / art_h;
     if (ratio > 1) h = AW / ratio; else w = AH * ratio;
+    box(AX, AY, AW, AH, 0, pa * (float)f);   /* the letter of the placeholder must not show around a narrow picture */
+    flush(atlas, GL_NEAREST);
     w *= sc; h *= sc;
-    quad((float)ox + AX + (AW - w) / 2, AY + (AH - h) / 2, w, h, 0, 0, 1, 1, 1, 1, 1, pa * (float)f);
+    quad(AX + (AW - w) / 2, AY + (AH - h) / 2, w, h, 0, 0, 1, 1, 1, 1, 1, pa * (float)f);
     flush(art_tex, GL_LINEAR);
 }
-
-/* Start panel: fade + 14 px slide up (opacity and position only) */
-static void draw_startmenu(double now) {
-    float m = (float)aval(&menu_a, now); if (m <= 0.003f) return;
-    float pw = 340, ph = 58 + NMENU * 36 + 34, px = (W - pw) / 2, py = (H - ph) / 2 + (1 - m) * 12; /* modal: fades in place, 12 px rise, no slide */
-    rect(0, 0, W, H, 0, 0, 0, 0.30f * (float)aval(&menu_a, now));
-    rect(px - 2, py - 2, pw + 4, ph + 4, 0.35f, 0.50f, 0.85f, 0.9f * m);
-    rect(px, py, pw, ph, 0.09f, 0.105f, 0.15f, m);
-    text(px + 20, py + 14, 3, "Menu", 0, 1, 1, 1, m);
-    rect(px + 12, py + 46, pw - 24, 2, 0.35f, 0.50f, 0.85f, 0.9f * m);
-    float by = py + 58 + (float)aval(&menu_bar, now) * 36;
-    rect(px + 12, by, pw - 24, 34, 0.20f, 0.30f, 0.55f, 0.95f * m);
-    for (int i = 0; i < NMENU; i++) {
-        double d = fabs(i - aval(&menu_bar, now)); float k = d >= 1 ? 0 : 1 - (float)d, g = 0.68f + 0.32f * k;
-        text(px + 28, py + 58 + i * 36 + 9, 2, menu_items[i], 0, g, g, g, m);
-        char v[24] = ""; volatile int *num = i == M_VOL ? &vol : i == M_BRI ? &bri : NULL;
-        if (num) { if (*num >= 0) snprintf(v, sizeof v, "< %d%% >", *num); else snprintf(v, sizeof v, "< ? >"); }
-        else if (i == M_WIFI || i == M_BT) { int st = i == M_WIFI ? wifi_st : bt_st; snprintf(v, sizeof v, st < 0 ? "?" : st == 0 ? "OFF" : "ON"); }
-        if (v[0]) text(px + pw - 24 - textlen(v) * 16, py + 58 + i * 36 + 9, 2, v, 0, 0.55f + 0.3f * k, 0.7f + 0.2f * k, 1, m);
+/* top strip: USB link on the left, battery on the right */
+static void draw_status(void) {
+    char u[48];
+    if (usb_st == 2) snprintf(u, sizeof u, "USB %s %.1f MB/s", usb_up ? "UP" : "DOWN", usb_kbs / 1000.0);
+    else snprintf(u, sizeof u, "%s", usb_st ? "USB LINKED" : "USB -");
+    label(8, 6, 2, u, 0, usb_st == 2 ? 1.0f : usb_st ? 0.67f : 0.3f, 1);
+    if (battery >= 0) {
+        char b[24]; int low = battery <= 15 && !bat_state;
+        snprintf(b, sizeof b, bat_state == 2 ? "%d%% FULL" : bat_state == 1 ? "+ %d%%" : low ? "! %d%%" : "%d%%", battery);
+        if (low) box(592 - textlen(b) * 16 - 6, 3, textlen(b) * 16 + 10, 22, 1, 1);
+        rlabel(592, 6, 2, b, low ? 0.0f : 0.8f, 1);
+        box(600, 7, 28, 1, 0.8f, 1); box(600, 20, 28, 1, 0.8f, 1); box(600, 7, 1, 14, 0.8f, 1); box(627, 7, 1, 14, 0.8f, 1); box(629, 11, 3, 6, 0.8f, 1);
+        box(602, 9, 24 * battery / 100.0f, 10, 0.8f, 1);
     }
-    text(px + 20, py + ph - 22, 1, invert ? "B Select  Left/Right Change  A/Start Close" : "A Select  Left/Right Change  B/Start Close", 0, 0.5f, 0.55f, 0.62f, m);
     flush(atlas, GL_NEAREST);
 }
 
@@ -866,7 +1019,7 @@ static char *build_cmd(const Sys *s, const Game *g) {
 /* ---------------- sounds (synthesized, no files) ----------------
  * Short soft tones. The list tick is the most heard sound: 14 ms, very quiet, a dry click, never more than one per 45 ms.
  * The device is opened paused and runs only while a sound plays (no idle hiss from the speaker amp). R36_NOSOUND=1 turns it off. */
-enum { S_TICK, S_SWITCH, S_ENTER, S_BACK, S_SELECT, S_MENU_ON, S_MENU_OFF };
+enum { S_TICK, S_SWITCH, S_ENTER, S_BACK, S_SELECT };
 typedef struct { float f0, f1, amp, len, pos, delay, ph; int on; } Voice;
 static Voice vo[8]; static SDL_AudioDeviceID adev; static double snd_until, snd_last_tick; static int snd_off;
 #define SND_RATE 48000
@@ -916,8 +1069,6 @@ static void snd(int k, double now) {
     case S_ENTER: snd_voice(520, 780, 120, 0.16f, 0); dur = 120; break;
     case S_BACK: snd_voice(700, 470, 100, 0.13f, 0); dur = 100; break;
     case S_SELECT: snd_voice(660, 660, 90, 0.17f, 0); snd_voice(990, 990, 170, 0.17f, 70); dur = 240; break;
-    case S_MENU_ON: snd_voice(430, 640, 110, 0.12f, 0); dur = 110; break;
-    case S_MENU_OFF: snd_voice(600, 400, 90, 0.10f, 0); dur = 90; break;
     }
     SDL_UnlockAudioDevice(adev); SDL_PauseAudioDevice(adev, 0); if (now + dur > snd_until) snd_until = now + dur;  /* the device closes SND_GRACE_MS after the last tone ends (root fix: it used to stay open 1.5 s with silence) */
 }
@@ -1052,30 +1203,35 @@ int main(int argc, char **argv) {
     Uint64 freq = SDL_GetPerformanceFrequency(), start = SDL_GetPerformanceCounter();
     g_start = start; g_freq = freq; double now = 0;
     if ((inj_s = getenv("R36_INJECT"))) pthread_create(&inj_th, NULL, inj_thread, NULL);
-    /* initial panel: resume where the user was */
-    int rs = -1, rg = 0;
-    if (resume) { /* "sysname\tgamepath" */
+    lists = calloc(NPAGE, sizeof *lists);
+    plays_load();
+    for (int i = 0; i < nsys; i++) list_place(&lists[i], 0, sys[i].ng);
+    list_place(&lists[nsys], 0, NSET);
+    page = 0; back_page = 0;          /* with no systems, page 0 is Settings */
+    state_load();
+    if (page < nsys) saves_scan(&sys[page]); else on_settings = 1, p_refresh = 1;
+    ainit(&hdr_x, 0); ainit(&body_a, 1);
+    if (resume) { /* "sysname\tgamepath": back on the game the user came from */
         char *tb = strchr(resume, '\t');
         for (int i = 0; i < nsys; i++) if (tb && !strncmp(sys[i].name, resume, tb - resume) && strlen(sys[i].name) == (size_t)(tb - resume)) {
-            rs = i; for (int g = 0; g < sys[i].ng; g++) if (!strcmp(sys[i].g[g].path, tb + 1)) rg = g; }
+            int rg = 0; for (int g = 0; g < sys[i].ng; g++) if (!strcmp(sys[i].g[g].path, tb + 1)) rg = g;
+            list_place(&lists[i], rg, sys[i].ng); saves_scan(&sys[i]); go("in", i, 0, "resume", 0); }
     }
-    panel_init(&cur, 0, 0, rs >= 0 ? rs : 0, 0, 0); cur.top = 0;
-    if (rs >= 0) slide_to("in", 1, 1, rs, rg, "resume", 0); /* coming back from a game/tool: the games panel slides in over the systems list, like pressing A */
     ainit(&art_fade, 1); boot_fade.from = 0; boot_fade.to = 1; boot_fade.t0 = 0; boot_fade.dur = 150;
-    ainit(&launch_fade, 0); ainit(&menu_a, 0); ainit(&menu_bar, 0);
+    ainit(&launch_fade, 0);
     art_t_sel = 0;
 
     int sl_frames = 0; double sl_max = 0, sl_t0 = 0, sl_work = 0;
     static double ms[4096]; int nms = 0, nslide = 0;
     Uint64 last = start, lastlog = start; int was_idle = 1;
-    int running = 1, held_start = 0, held_sel = 0; int hold_dir = 0; double hold_next = 0; int axis_x = 0, axis_y = 0;
+    int running = 1, held_start = 0, held_sel = 0; int quit_combo = getenv("R36_QUIT_COMBO") != NULL; int hold_dir = 0, dir_down = 0; double hold_next = 0; int axis_x = 0, axis_y = 0;
     char exitreason[64] = "";
     if (nsys == 0) LOG("no systems with games found");
 
     while (running) {
         if (want_restart) { /* SIGHUP/SIGUSR1: start again (re-scan the roms), keep the place */
-            char rsm[PATH_MAX + 64]; snprintf(rsm, sizeof rsm, "%s\t%s", nsys && cur.mode == 1 ? sys[cur.si].name : "", nsys && cur.mode == 1 ? sys[cur.si].g[cur.sel].path : "");
-            LOG("restart: signal received, re-exec");
+            char rsm[PATH_MAX + 64]; snprintf(rsm, sizeof rsm, "%s\t%s", in_games() ? sys[page].name : "", in_games() ? sys[page].g[lists[page].sel].path : "");
+            LOG("restart: signal received, re-exec"); state_save(0);
             teardown_and_exec(win, ctx, ":", self, rsm);
         }
         now = (SDL_GetPerformanceCounter() - start) * 1000.0 / freq;
@@ -1083,14 +1239,15 @@ int main(int argc, char **argv) {
         int act = 0, got = 0; int batch = 0;
         SDL_Event e;
         /* idle: wait for input (no frames, no power); busy: just poll */
-        int busy = panels_sliding(now) || !adone(&cur.scr, now) || !adone(&cur.bar, now) ||
-                   !adone(&boot_fade, now) || !adone(&menu_a, now) || !adone(&menu_bar, now) || launching || !adone(&art_fade, now) || art_pending();
+        int busy = !adone(&body_a, now) || !adone(&hdr_x, now) || !adone(&cl()->scr, now) || !adone(&cl()->bar, now) ||
+                   !adone(&boot_fade, now) || launching || !adone(&art_fade, now) || art_pending();
         busy = busy || hold_dir || (script && script[script_i]) || shot_pending;
         { static int settle; int b0 = busy; busy = busy || settle; settle = b0; } /* one more frame after the last busy one: draws the final resting position and ends the slide line on time */
         int have_ev = busy ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e, 500);
         tf1 = wall_ms();
         now = now_real(); /* root fix: the event wait above can last up to 500 ms; 'now' from before the wait made every animation start in the past */
         if (!have_ev && !busy && !batch) { /* woke up by timeout: log idle stats occasionally, keep waiting */
+            state_save(0);   /* writes only when the place changed; the console can be switched off at any moment */
             Uint64 t = SDL_GetPerformanceCounter(); if ((t - lastlog) / (double)freq >= 5.0) { log_stats(ms, nms, nslide); nms = 0; nslide = 0; lastlog = t; }
             if (adev && snd_until && now > snd_until + SND_GRACE_MS) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; LOG("sound: device closed (idle)"); log_drain(); }   /* root fix: the close check below was skipped by this continue, so the device stayed open while idle (console boot-info: menu holds pcm0p RUNNING 10 s after the last sound) */
             continue;
@@ -1109,7 +1266,7 @@ int main(int argc, char **argv) {
                 case SDLK_LEFTBRACKET: a = A_L; break; case SDLK_RIGHTBRACKET: a = A_R; break;
                 case SDLK_TAB: a = A_START; break; case SDLK_PAGEUP: a = A_PGUP; break; case SDLK_PAGEDOWN: a = A_PGDN; break;
                 } break;
-            case SDL_KEYUP: if (e.key.keysym.sym == SDLK_UP || e.key.keysym.sym == SDLK_DOWN) hold_dir = 0; break;
+            case SDL_KEYUP: if (e.key.keysym.sym == SDLK_UP || e.key.keysym.sym == SDLK_DOWN) hold_dir = dir_down = 0; break;
             case SDL_JOYBUTTONDOWN: {
                 int bt = e.jbutton.button; EV("joybtn down %d", bt);
                 if (bt >= 0 && bt < 64 && now < 250 && !(jb_stale >> bt & 1)) { jb_stale |= 1ULL << bt; LOG("joybtn %d down within 250 ms of start: treated as held", bt); }   /* SDL reports a held button as a fresh press when the pad is opened */
@@ -1118,100 +1275,80 @@ int main(int argc, char **argv) {
                 case 8: a = A_UP; break; case 9: a = A_DOWN; break; case 10: a = A_LEFT; break; case 11: a = A_RIGHT; break;
                 case 1: a = A_OK; break; case 0: a = A_BACK; break; case 4: a = A_L; break; case 5: a = A_R; break;
                 case 6: a = A_PGUP; break; case 7: a = A_PGDN; break;
-                case 12: held_sel = 1; break; case 13: held_start = 1; if (!held_sel) a = A_START; break;
+                case 12: held_sel = 1; break; case 13: held_start = 1; if (!held_sel || !quit_combo) a = A_START; break;
                 } break; }
             case SDL_JOYBUTTONUP: {
                 int bt = e.jbutton.button; EV("joybtn up %d", bt); if (bt >= 0 && bt < 64) jb_stale &= ~(1ULL << bt);
-                if (bt == 12) held_sel = 0; else if (bt == 13) held_start = 0; else if (bt == 8 || bt == 9) hold_dir = 0; break; }
+                if (bt == 12) held_sel = 0; else if (bt == 13) held_start = 0; else if (bt == 8 || bt == 9) hold_dir = dir_down = 0; break; }
             case SDL_JOYHATMOTION: EV("joyhat %d %d", e.jhat.hat, e.jhat.value);
                 if (e.jhat.value & SDL_HAT_UP) a = A_UP; else if (e.jhat.value & SDL_HAT_DOWN) a = A_DOWN;
-                else if (e.jhat.value & SDL_HAT_LEFT) a = A_LEFT; else if (e.jhat.value & SDL_HAT_RIGHT) a = A_RIGHT; else hold_dir = 0;
+                else if (e.jhat.value & SDL_HAT_LEFT) a = A_LEFT; else if (e.jhat.value & SDL_HAT_RIGHT) a = A_RIGHT; else hold_dir = dir_down = 0;
                 break;
             case SDL_JOYAXISMOTION: {
                 EV("joyaxis %d %d", e.jaxis.axis, e.jaxis.value);
                 int z = e.jaxis.value > 16000 ? 1 : e.jaxis.value < -16000 ? -1 : 0;
                 if (e.jaxis.axis == 0) { if (z && z != axis_x) a = z > 0 ? A_RIGHT : A_LEFT; axis_x = z; }
-                else if (e.jaxis.axis == 1) { if (z && z != axis_y) a = z > 0 ? A_DOWN : A_UP; if (!z) hold_dir = 0; axis_y = z; }
+                else if (e.jaxis.axis == 1) { if (z && z != axis_y) a = z > 0 ? A_DOWN : A_UP; if (!z) hold_dir = dir_down = 0; axis_y = z; }
                 break; }
             default: break;
             }
+            if (a == A_UP || a == A_DOWN) dir_down = 1;
             if (a && !act) act = a;
             have_ev = SDL_PollEvent(&e);
         }
         if (invert && (act == A_OK || act == A_BACK)) act = act == A_OK ? A_BACK : A_OK;
-        if (held_start && held_sel) { running = 0; strcpy(exitreason, "Start+Select"); }
+        if (quit_combo && held_start && held_sel) { running = 0; strcpy(exitreason, "Start+Select"); }
         int scripted = 0;
         if (!act) { int s = script_next(now); if (s < 0) { running = 0; strcpy(exitreason, "script end"); } else if (s) { act = s; scripted = 1; } }
         (void)got;
-        if (!scripted && (act == A_UP || act == A_DOWN)) { hold_dir = act == A_UP ? -1 : 1; hold_next = now + 350; }
+        if (!scripted && dir_down && (act == A_UP || act == A_DOWN)) { hold_dir = act == A_UP ? -1 : 1; hold_next = now + 350; }
         else if (hold_dir && now >= hold_next) { act = hold_dir < 0 ? A_UP : A_DOWN; hold_next = now + 70; }
-        int sd_sel = cur.sel, sd_si = cur.si, sd_mode = cur.mode, sd_mo = menu_open, sd_ms = menu_sel, sd_l = launching;
-        if (act && !launching && menu_open) {
+        int sd_sel = cl()->sel, sd_pg = page, sd_l = launching, sd_sure = sure;
+        if (act && launching) { if (act == A_OK || act == A_BACK || act == A_LEFT || act == A_RIGHT || act == A_L || act == A_R) trans_log(act == A_OK ? "in" : act == A_BACK ? "back" : "lr", page, "skipped", "launching", now); }
+        else if (act) {
+            int sel = cl()->sel; int on_set = page == nsys;
             switch (act) {
-            case A_UP: if (menu_sel > 0) { menu_sel--; aset(&menu_bar, menu_sel, now, DUR_LIST); } break;
-            case A_DOWN: if (menu_sel < NMENU - 1) { menu_sel++; aset(&menu_bar, menu_sel, now, DUR_LIST); } break;
-            case A_LEFT: menu_adjust(menu_sel, -1); break;
-            case A_RIGHT: menu_adjust(menu_sel, 1); break;
-            case A_OK: menu_pick(now); break;
-            case A_BACK: case A_START: menu_show(0, now); break;
-            }
-        } else if (act == A_START && !launching) menu_show(1, now);
-        else if (act && launching && (act == A_OK || act == A_BACK || act == A_LEFT || act == A_RIGHT || act == A_L || act == A_R)) trans_log(act == A_OK ? "in" : act == A_BACK ? "back" : "lr", &cur, cur.mode, cur.si, "skipped", "launching", now);
-        else if (act && !launching && nsys) {
-            int n = count_of(&cur);
-            switch (act) {
-            case A_UP: if (cur.sel > 0) panel_select(&cur, cur.sel - 1, now); break;
-            case A_DOWN: if (cur.sel < n - 1) panel_select(&cur, cur.sel + 1, now); break;
-            case A_PGUP: panel_select(&cur, cur.sel - 10, now); break;
-            case A_PGDN: panel_select(&cur, cur.sel + 10, now); break;
-            case A_LEFT: if (cur.mode == 1) { trans_log("lr", &cur, 1, cur.si, "skipped", "arrow-in-games-list", now); break; } /* owner: only B leaves a games list; the d-pad left/right (key, hat, axis, buttons 10/11) must not switch systems */
-                /* fall through */
-            case A_L: if (cur.mode == 1 && cur.si > 0) slide_to("lr", -1, 1, cur.si - 1, 0, "prev-system", now);
-                else if (cur.mode == 1) trans_log("lr", &cur, 1, cur.si, "skipped", "first-system", now);
-                else { trans_log("lr", &cur, 0, 0, "skipped", "systems-list-moves-selection", now); panel_select(&cur, cur.sel - 1, now); } break;
-            case A_RIGHT: if (cur.mode == 1) { trans_log("lr", &cur, 1, cur.si, "skipped", "arrow-in-games-list", now); break; }
-                /* fall through */
-            case A_R: if (cur.mode == 1 && cur.si < nsys - 1) slide_to("lr", 1, 1, cur.si + 1, 0, "next-system", now);
-                else if (cur.mode == 1) trans_log("lr", &cur, 1, cur.si, "skipped", "last-system", now);
-                else { trans_log("lr", &cur, 0, 0, "skipped", "systems-list-moves-selection", now); panel_select(&cur, cur.sel + 1, now); } break;
-            case A_OK: if (cur.mode == 0) slide_to("in", 1, 1, cur.sel, 0, "open-system", now); else do_launch(now); break;
-            case A_BACK: if (cur.mode == 1) slide_to("back", -1, 0, 0, cur.si, "close-system", now); else trans_log("back", &cur, 0, 0, "skipped", "already-top-level", now); break;
+            case A_UP: case A_DOWN: { int n = count_of(); if (n > 0) list_select((sel + (act == A_UP ? n - 1 : 1)) % n, now); break; }   /* wraps round */
+            case A_PGUP: list_select(sel - 10, now); break;
+            case A_PGDN: list_select(sel + 10, now); break;
+            case A_LEFT: case A_RIGHT: /* owner: the d-pad left/right (key, hat, axis, buttons 10/11) must not switch systems; on Settings it changes volume and light */
+                if (on_set) set_adjust(sel, act == A_LEFT ? -1 : 1);
+                else trans_log("lr", page, "skipped", "arrow-in-games-list", now);
+                break;
+            case A_L: case A_R: { int d = act == A_L ? -1 : 1;
+                if (NPAGE > 1) { int to = (page + d + NPAGE) % NPAGE; if (to < nsys) saves_scan(&sys[to]); if (to == nsys) back_page = page; go("lr", to, d, d < 0 ? "prev-page" : "next-page", now); }
+                break; }
+            case A_START: settings_toggle(now); break;
+            case A_OK:
+                if (on_set) set_pick(now);
+                else do_launch(now);
+                break;
+            case A_BACK:
+                if (on_set) settings_toggle(now);
+                else trans_log("back", page, "skipped", "already-top-level", now);
+                break;
             }
         }
         if (act) { /* sound: from what the action changed */
-            if (launching && !sd_l) snd(S_SELECT, now);
-            else if (menu_open != sd_mo) snd(menu_open ? S_MENU_ON : S_MENU_OFF, now);
-            else if (cur.mode != sd_mode) snd(cur.mode ? S_ENTER : S_BACK, now);
-            else if (cur.si != sd_si) snd(S_SWITCH, now);
-            else if (cur.sel != sd_sel || menu_sel != sd_ms || (menu_open && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
+            if ((launching && !sd_l) || sure != sd_sure) snd(S_SELECT, now);
+            else if (page != sd_pg) snd(act == A_BACK || (act == A_START && sd_pg == nsys) ? S_BACK : act == A_START ? S_ENTER : S_SWITCH, now);
+            else if (cl()->sel != sd_sel || (page == nsys && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
         }
         if (adev && snd_until && now > snd_until + SND_GRACE_MS) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; LOG("sound: device closed (idle)"); log_drain(); }
         /* picture of the selected game: worker decodes, this thread uploads small chunks; nothing while an animation runs */
-        { int animating = panels_sliding(now) || !adone(&cur.scr, now) || !adone(&cur.bar, now) || !adone(&menu_a, now) || !adone(&menu_bar, now);
+        { int animating = !adone(&body_a, now) || !adone(&hdr_x, now) || !adone(&cl()->scr, now) || !adone(&cl()->bar, now);
           art_step(now, animating); }
-        for (int i = 0; i < npl - 1; ) { if (adone(&pl[i].x, now)) { for (int j = i; j < npl - 1; j++) pl[j] = pl[j + 1]; npl--; } else i++; } /* leaving panels that arrived */
         tf2 = wall_ms();
 
         /* ---- draw ---- */
-        glViewport(0, 0, dw, dh); glClearColor(0.055f, 0.065f, 0.09f, 1); glClear(GL_COLOR_BUFFER_BIT);
-        if (nsys == 0) {
-            text(40, 150, 3, "No games found", 0, 1, 1, 1, 1);
-            char m[200]; snprintf(m, sizeof m, "Looked in %s/<system>", root1); text(40, 200, 2, m, 38, .7f, .7f, .7f, 1);
-            text(40, 240, 2, "Start: menu   Start+Select: exit", 0, .7f, .7f, .7f, 1);
-            flush(atlas, GL_NEAREST);
-        } else {
-            { double m = aval(&menu_a, now); base_dx = 0; base_a = 1.0 - 0.3 * m; } /* modal above: the panels below stay put and dim */
-            for (int pass = 0; pass < 2; pass++) for (int i = 0; i < npl; i++) if (pl[i].top == pass) { draw_panel(&pl[i], now); draw_art(&pl[i], now); }
-        }
-        if (battery >= 0) { char bt[24]; snprintf(bt, sizeof bt, "BAT %d%%", battery); text(20, 3, 1, bt, 0, battery <= 15 ? 1.0f : 0.62f, battery <= 15 ? 0.45f : 0.66f, battery <= 15 ? 0.45f : 0.74f, 1); flush(atlas, GL_NEAREST); }
-        { static const char *wn[] = {"off", "no ip", "ok", "ok", "ok"}, *bn[] = {"off", "on", "linked"};
-          char st[64]; snprintf(st, sizeof st, "WIFI %s  BT %s", wifi_st < 0 ? "?" : wn[wifi_st > 4 ? 4 : wifi_st], bt_st < 0 ? "?" : bn[bt_st > 2 ? 2 : bt_st]);
-          int bad = (wifi_st == 0) + (bt_st == 0);
-          text(W - 20 - textlen(st) * 8, 3, 1, st, 0, 0.62f - 0.1f * bad, 0.66f, 0.74f, 1); flush(atlas, GL_NEAREST); }
-        rect(0, 13, W, 1, 0.22f, 0.25f, 0.32f, 1); flush(atlas, GL_NEAREST); /* status strip bottom border */
-        draw_startmenu(now);
+        glViewport(0, 0, dw, dh); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+        draw_header(now);
+        draw_body(now);
+        draw_art(now);
+        draw_status();
+        if (nsys == 0) { char m[200]; snprintf(m, sizeof m, "No games in %s/<system>", root1); label(16, 300, 2, m, 38, 0.67f, 1); flush(atlas, GL_NEAREST); }
         float fa = 1.0f - (float)aval(&boot_fade, now); if (launching) fa = (float)aval(&launch_fade, now);
-        if (fa > 0.003f) { rect(0, 0, W, H, 0.055f, 0.065f, 0.09f, fa); flush(atlas, GL_NEAREST); }
+        if (fa > 0.003f) { box(0, 0, W, H, 0, fa); flush(atlas, GL_NEAREST); }
         tf3 = wall_ms();
         if (shot_pending && shot_path && now >= 0) { save_ppm(shot_path); shot_pending = 0; }
         SDL_GL_SwapWindow(win);
@@ -1223,8 +1360,8 @@ int main(int argc, char **argv) {
         double dts = busy ? dt : tf4 - tf1; /* a frame that woke from idle: dt would include the idle wait, so count from the event */
         if (!was_idle && nms < 4096) ms[nms++] = dt;
         was_idle = !busy;
-        nslide += !adone(&cur.scr, now) || panels_sliding(now);
-        { int sl = panels_sliding(now) || !adone(&menu_a, now);
+        nslide += !adone(&cl()->scr, now) || !adone(&body_a, now);
+        { int sl = !adone(&body_a, now) || !adone(&hdr_x, now);
           if (sl) { if (!sl_frames) sl_t0 = now; sl_frames++; if (dts > sl_max) sl_max = dts; if (tf3 - tf1 > sl_work) sl_work = tf3 - tf1; }
           else if (sl_frames) { LOG("slide: frames=%d max_frame=%.2fms elapsed=%.0fms max_work=%.2fms", sl_frames, sl_max, now - sl_t0, sl_work); sl_frames = 0; sl_max = 0; sl_work = 0; } }
         if ((t - lastlog) / (double)freq >= 5.0) { log_stats(ms, nms, nslide); nms = 0; nslide = 0; lastlog = t; }
@@ -1232,25 +1369,28 @@ int main(int argc, char **argv) {
           if (busy && tot > 40) { getrusage(RUSAGE_SELF, &ru1);
             double cpu = (ru1.ru_utime.tv_sec - ru0.ru_utime.tv_sec + ru1.ru_stime.tv_sec - ru0.ru_stime.tv_sec) * 1000.0 + (ru1.ru_utime.tv_usec - ru0.ru_utime.tv_usec + ru1.ru_stime.tv_usec - ru0.ru_stime.tv_usec) / 1000.0;
             LOG("stall: total=%.0fms wait=%.0f in=%.0f draw=%.0f swap=%.0f post=%.0f cpu=%.0f majflt=%ld minflt=%ld sliding=%d", tot, tf1 - tf0, tf2 - tf1, tf3 - tf2, tf4 - tf3, wall_ms() - tf4, cpu,
-                ru1.ru_majflt - ru0.ru_majflt, ru1.ru_minflt - ru0.ru_minflt, panels_sliding(now) || !adone(&cur.scr, now)); } }
+                ru1.ru_majflt - ru0.ru_majflt, ru1.ru_minflt - ru0.ru_minflt, !adone(&body_a, now) || !adone(&cl()->scr, now)); } }
 
         if (launching && adone(&launch_fade, now) && pend) {
             const char *ce = getenv("R36_CMD_OFF"), *cr = getenv("R36_CMD_REBOOT"), *cs = getenv("R36_SERVICES");
-            const char *cmd = pend == 1 ? (ce ? ce : "sudo systemctl poweroff && sleep 30") : pend == 2 ? (cr ? cr : "sudo systemctl reboot && sleep 30")
+            const char *cmd = pend == M_OFF + 1 ? (ce ? ce : "sudo systemctl poweroff && sleep 30") : pend == M_REBOOT + 1 ? (cr ? cr : "sudo systemctl reboot && sleep 30")
                               : (cs ? cs : "bash /opt/r36tools/Services.sh");
-            /* come back to the same place: games panel resumes on the selected game, systems panel on the first system */
-            char rsm[PATH_MAX + 64]; snprintf(rsm, sizeof rsm, "%s\t%s", nsys && cur.mode == 1 ? sys[cur.si].name : "", nsys && cur.mode == 1 ? sys[cur.si].g[cur.sel].path : "");
-            LOG("start menu action: %s", menu_items[pend - 1]);
+            state_save(pend != M_SERV + 1);   /* Services comes back to the menu */
+            char rsm[PATH_MAX + 64]; snprintf(rsm, sizeof rsm, "%s\t%s", "", "");
+            LOG("settings action: %s", set_items[pend - 1]);
             teardown_and_exec(win, ctx, cmd, self, rsm);
         } else if (launching && adone(&launch_fade, now)) {
             Sys *s = &sys[launch_s]; Game *g = &s->g[launch_g];
             char *cmd = build_cmd(s, g);
+            if (!s->tool) plays_add(g->path);
+            state_save(0);
             char rsm[PATH_MAX + 64]; snprintf(rsm, sizeof rsm, "%s\t%s", s->name, g->path);
             LOG("game: system=%s emu=%s core=%s gov=%s rom=%s", s->name, s->emu, s->core, s->gov, g->path);
             teardown_and_exec(win, ctx, cmd, self, rsm);
         }
     }
     if (nms > 1) log_stats(ms, nms, nslide);
+    state_save(0);
     LOG("exit: %s", exitreason[0] ? exitreason : "loop end");
     art_free(); SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit();
     log_drain(); if (lf) fclose(lf);

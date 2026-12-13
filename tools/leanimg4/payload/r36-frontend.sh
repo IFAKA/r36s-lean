@@ -2,7 +2,7 @@
 # R36 front end supervisor. Started by emulationstation.service (the unit keeps its old name) as user ark.
 # It runs the menu (installed as /usr/bin/emulationstation/emulationstation) again and again. There is no EmulationStation.
 # The recovery menu (r36-recovery.sh) opens when: button B is held at boot, ~/.config/.R36_RECOVERY exists, the menu file is
-# missing, the menu crashed 3 times within 20 s, or the user left the menu (Start+Select).
+# missing, the menu crashed 3 times within 20 s, or the user left the menu (only with R36_QUIT_COMBO=1; not set here, so hold B at boot).
 # Flags in /tmp as written by the stock tools: es-restart (start again), es-sysrestart (reboot), es-shutdown (power off).
 # Test overrides (all optional): R36_MENU R36_RECOVERY R36_TMPDIR R36_HOME R36_ADOPT R36_BUTTONMON R36_WATCH R36_CMD_OFF R36_CMD_REBOOT R36_LED_DIR
 # R36_DEVWAIT=0 skips the device wait below (tests); R36_DEVWAIT_MAX seconds (default 8), R36_DEVROOT (/dev) and R36_INPUTS (/proc/bus/input/devices) replace the paths (tests).
