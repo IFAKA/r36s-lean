@@ -2,7 +2,7 @@
 
 **Status (2026-12-04): the lean image (`tools/leanimg4`) boots on a real genuine R36S with Linux 7.1.2 (ROCKNIX patches) and the r36menu front end. The power-on beep is fixed (device tree, see below). Open: white noise from the speaker whenever sound plays (see Known issue). NOT CHECKED on device: Wi-Fi stick power switch, battery, shutdown.**
 
-A lean front end and install kit for the R36S handheld (RK3326, 1 GB RAM, 640x480), built on base-R36 11112026.
+A lean front end and install kit for the R36S handheld (RK3326, 1 GB RAM, 640x480), built on [dArkOSen-R36](https://github.com/djparentx/dArkOSen-R36S) 11112026 (called "base" elsewhere in these notes).
 Goal: keep every feature (emulators, PortMaster, Wi-Fi, file transfer, sound, battery keys) and remove the idle bloat.
 
 **How this was made:** most of the code, tests and docs were written with an AI assistant (Claude Code), directed and tested by the owner on a real console. Every claim here names its source file or log; things not measured say NOT CHECKED. Judge the numbers, not the author.
@@ -66,7 +66,7 @@ White noise is audible after every sound and under game audio. Done so far: `snd
 ## Ideas open for others
 Replace systemd with a small init, smaller rootfs, Wi-Fi/battery without polling scripts, menu RAM and frame time on device.
 
-Keywords: R36S, RK3326, base, base, ROCKNIX, retro handheld, Linux 7 kernel, device tree, rk817 audio, EmulationStation alternative, SD card image.
+Keywords: R36S, RK3326, ROCKNIX, retro handheld, Linux 7 kernel, device tree, rk817 audio, EmulationStation alternative, SD card image.
 
 Licence: MIT (see LICENSE). `stb_image.h` and `font8x8_basic.h` are public domain.
 

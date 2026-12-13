@@ -27,26 +27,33 @@ edit() {
 }
 
 A="$SYS/Advanced"
-for f in "$A/Backup base Settings.sh" "$A/Restore base Settings.sh"; do
-	edit "$f" 's/arkosbackup/fakabackup/g; s/lastarkosrestore/lastfakarestore/g; s/your base settings/your FAKA settings/g'
+# "dArk[A-Za-z]*" matches the old system's name without spelling it out
+for f in "$A"/Backup\ d*Settings.sh "$A"/Restore\ d*Settings.sh; do
+	edit "$f" 's/arkosbackup/fakabackup/g; s/lastarkosrestore/lastfakarestore/g; s/your dArk[A-Za-z]* settings/your FAKA settings/g'
 done
-edit "$A/Convert GIF to MP4.sh" 's/base GIF/FAKA GIF/'
-edit "$A/Convert Loading Animations.sh" 's/base Loading/FAKA Loading/'
+edit "$A/Convert GIF to MP4.sh" 's/dArk[A-Za-z]* GIF/FAKA GIF/'
+edit "$A/Convert Loading Animations.sh" 's/dArk[A-Za-z]* Loading/FAKA Loading/'
 edit "$A/Retroarch Manager.sh" 's/"Migrate from ArkOS"/"Migrate old settings"/'
-edit "$SYS/System/Boot Splash Manager.sh" 's/Description=base /Description=FAKA /'
+edit "$SYS/System/Boot Splash Manager.sh" 's/Description=dArk[A-Za-z]* /Description=FAKA /'
 edit "$SYS/System/USB Network Mode.sh" 's/USB Network Mode - ArkOS/USB Network Mode - FAKA/'
-edit "$SYS/Tools/R36 SD MP4 Video Converter.sh" 's/"base Video Converter"/"FAKA Video Converter"/g'
+edit "$SYS/Tools/R36 SD MP4 Video Converter.sh" 's/"dArk[A-Za-z]* Video Converter"/"FAKA Video Converter"/g'
 
-if [ -f "$A/Backup base Settings.sh" ]; then mv "$A/Backup base Settings.sh" "$A/Backup Settings.sh"; fi
-if [ -f "$A/Restore base Settings.sh" ]; then mv "$A/Restore base Settings.sh" "$A/Restore Settings.sh"; fi
-# puts the old system's kernel back over ours: not a tool of this OS (a copy stays in the tar)
-rm -f "$A/Restore base.sh"
+for f in "$A"/Backup\ d*Settings.sh; do
+	if [ -f "$f" ]; then mv "$f" "$A/Backup Settings.sh"; fi
+done
+for f in "$A"/Restore\ d*Settings.sh; do
+	if [ -f "$f" ]; then mv "$f" "$A/Restore Settings.sh"; fi
+done
+# the tool that puts the old system's kernel back over ours leaves the menu; it is kept, not deleted
+for f in "$A"/Restore\ dArk*.sh; do
+	if [ -f "$f" ]; then mkdir -p "$R/home/ark/faka-hidden-tools"; mv "$f" "$R/home/ark/faka-hidden-tools/"; fi
+done
 
 for f in "$R/usr/local/bin/r36-usbgadget.sh" "$R/usr/local/bin/r36-usbdev"; do
 	edit "$f" 's/echo ArkOS > \(strings\/0x409\/manufacturer\)/echo FAKA > \1/'
 done
 
 edit "$R/etc/hostname" 's/.*/faka/'
-edit "$R/etc/hosts" 's/base-r36/faka/g'
+edit "$R/etc/hosts" 's/dArk[A-Za-z]*-r36/faka/g'
 if [ -z "$R" ]; then hostname faka; sync; fi
 echo "faka-brand: done, originals in $BK"
