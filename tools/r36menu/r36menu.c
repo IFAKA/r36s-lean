@@ -367,6 +367,7 @@ static void init_gl(void) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, AT_W, AT_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
     make_tex_params(GL_NEAREST);
 }
+static void box(float x, float y, float w, float h, float v, float a);
 static void flush(GLuint tex, GLenum filt) {
     if (!nv) return;
     glBindTexture(GL_TEXTURE_2D, tex);
@@ -392,6 +393,65 @@ static void glyph(int x, int y, int sc, int ch, float r, float g, float b, float
     float u0 = (ch % 16 * 8) / (float)AT_W, v0 = (ch / 16 * 8) / (float)AT_H;
     quad((float)x, (float)y, 8.0f * sc, 8.0f * sc, u0, v0, u0 + 8.0f / AT_W, v0 + 8.0f / AT_H, r, g, b, a);
 }
+/* ---- the splash: our name in the menu font. The same pixels are the boot picture (R36_SPLASH_BMP writes logo.bmp), so the
+ * bootloader's still image and the menu's first frame match. Power on: it dissolves into the menu. Shut down / reboot: back, then black. ---- */
+#define SPLASH_NAME "FAKA"
+#define IN_HOLD 200.0
+#define IN_MS 600.0
+#define OUT_MS 500.0
+#define OUT_HOLD 400.0
+static void splash_pixels(unsigned char *px) {   /* W*H RGBA, top row first */
+    int sc = 12, n = (int)strlen(SPLASH_NAME), x0 = (W - n * 8 * sc) / 2, y0 = 176;
+    for (int i = 0; i < W * H; i++) { px[i*4] = px[i*4+1] = px[i*4+2] = 0; px[i*4+3] = 255; }
+    for (int c = 0; c < n; c++) for (int y = 0; y < 8 * sc; y++) for (int x = 0; x < 8 * sc; x++)
+        if (font8x8_basic[(int)SPLASH_NAME[c]][y / sc] >> (x / sc) & 1) memset(px + ((y0 + y) * W + x0 + c * 8 * sc + x) * 4, 255, 3);
+    for (int y = 288; y < 290; y++) for (int x = x0; x < W - x0; x++) memset(px + (y * W + x) * 4, 69, 3);   /* the header's divider grey (0.27) */
+}
+static int splash_bmp(const char *path) {
+    unsigned char *px = malloc(W * H * 4), h[54] = {'B', 'M'}; if (!px) return 1;
+    splash_pixels(px);
+    unsigned v[] = {54 + W * H * 3, 0, 54, 40, W, H, 1 | 24 << 16, 0, W * H * 3, 2835, 2835, 0, 0};
+    for (int i = 0; i < 13; i++) for (int b = 0; b < 4; b++) h[2 + i * 4 + b] = v[i] >> (8 * b);
+    FILE *f = fopen(path, "wb"); if (!f) { free(px); return 1; }
+    int ok = fwrite(h, 1, 54, f) == 54;
+    for (int y = H - 1; y >= 0; y--) for (int x = 0; x < W; x++) ok &= fwrite(px + (y * W + x) * 4, 1, 3, f) == 3;   /* grey: BGR = RGB */
+    free(px); return !(fclose(f) == 0 && ok);
+}
+static GLuint dprog, splash_tex; static GLint uT, uInv, uK;
+static void init_dither(void) {
+    dprog = glCreateProgram();
+    glAttachShader(dprog, sh(GL_VERTEX_SHADER,
+        "attribute vec2 p; attribute vec2 t; attribute vec4 c; uniform vec2 res; varying vec2 uv; varying vec4 col;\n"
+        "void main(){ uv = t; col = c; gl_Position = vec4(p.x / res.x * 2.0 - 1.0, 1.0 - p.y / res.y * 2.0, 0.0, 1.0); }"));
+    /* 4x4 ordered (Bayer) dither on 4 px cells; the progress runs down the screen (the sweep) */
+    glAttachShader(dprog, sh(GL_FRAGMENT_SHADER, GLSL_HEAD
+        "uniform sampler2D s; uniform float t; uniform float inv; uniform float k; varying vec2 uv; varying vec4 col;\n"
+        "float b2(vec2 a){ a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }\n"
+        "void main(){ vec2 cell = floor(uv * vec2(160.0, 120.0)); float q = clamp(t * 2.0 - cell.y / 120.0, 0.0, 1.0);\n"
+        "  float on = step(b2(0.5 * cell) * 0.25 + b2(cell) + 0.03125, q); if (abs(on - inv) < 0.5) discard;\n"
+        "  gl_FragColor = vec4(texture2D(s, uv).rgb * k, 1.0) * col; }"));
+    glBindAttribLocation(dprog, 0, "p"); glBindAttribLocation(dprog, 1, "t"); glBindAttribLocation(dprog, 2, "c");
+    glLinkProgram(dprog); glUseProgram(dprog); glUniform2f(glGetUniformLocation(dprog, "res"), W, H);
+    uT = glGetUniformLocation(dprog, "t"); uInv = glGetUniformLocation(dprog, "inv"); uK = glGetUniformLocation(dprog, "k");
+    glUseProgram(prog);
+    unsigned char *px = malloc(W * H * 4); if (!px) return;
+    splash_pixels(px);
+    glGenTextures(1, &splash_tex); glBindTexture(GL_TEXTURE_2D, splash_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    make_tex_params(GL_NEAREST); free(px);
+}
+/* draw the splash (k=1) or black (k=0) over the frame: on the cells the dither has reached (inv=0) or not yet reached (inv=1) */
+static void dither(float t, int inv, float k) {
+    flush(atlas, GL_NEAREST);
+    glUseProgram(dprog); glUniform1f(uT, t); glUniform1f(uInv, (float)inv); glUniform1f(uK, k);
+    quad(0, 0, W, H, 0, 0, 1, 1, 1, 1, 1, 1); flush(splash_tex, GL_NEAREST);
+    glUseProgram(prog);
+}
+static void scan_line(float t) {
+    float y = floorf(t * 2 * H / 4 + 0.5f) * 4;
+    if (t > 0 && t < 1 && y < H) { box(0, y, W, 2, 1, 1); flush(atlas, GL_NEAREST); }
+}
+
 /* UTF-8 bytes above 127 become one '?' per sequence */
 static int text(float fx, float fy, int sc, const char *s, int maxcols, float r, float g, float b, float a) {
     int x = (int)floorf(fx + 0.5f), y = (int)floorf(fy + 0.5f), n = 0, len = (int)strlen(s);
@@ -694,7 +754,7 @@ static void set_pick(double now) {
     if (row == M_VOL || row == M_BRI) return;
     if (row == M_OFF && !sure) { sure = 1; LOG("settings: shut down asked, press again"); return; }
     if (row == M_OFF || row == M_REBOOT) led_status(1);
-    launching = 1; pend = row + 1; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, DUR_LAUNCH + (row != M_SERV ? 280 : 0));
+    launching = 1; pend = row + 1; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, row != M_SERV ? 2 * OUT_MS + OUT_HOLD : DUR_LAUNCH);
 }
 static void do_launch(double now) {
     if (!in_games() || launching) return;
@@ -1128,6 +1188,7 @@ static void teardown_and_exec(SDL_Window *win, SDL_GLContext ctx, const char *cm
 int main(int argc, char **argv) {
     signal(SIGHUP, on_sig); signal(SIGUSR1, on_sig); /* first: a re-scan signal (games card mounted late) must never kill a menu that is still starting */
     (void)argc;
+    { const char *bmp = getenv("R36_SPLASH_BMP"); if (bmp) return splash_bmp(bmp); }   /* build step: write the boot picture */
     root1 = getenv("R36_ROOT") ? getenv("R36_ROOT") : "/roms";
     root2 = getenv("R36_ROOT2") ? getenv("R36_ROOT2") : "/roms2";
     const char *cfgp = getenv("R36_CFG") ? getenv("R36_CFG") : "/etc/emulationstation/es_systems.cfg";
@@ -1196,6 +1257,13 @@ int main(int argc, char **argv) {
     { const char *hs = getenv("R36_HELD"); while (hs && *hs) { int b = atoi(hs); if (b >= 0 && b < 64) jb_stale |= 1ULL << b; hs = strchr(hs, ','); if (hs) hs++; } }   /* test: pretend these are held */
     if (jb_stale) LOG("held at start: mask 0x%llx (ignored until released)", (unsigned long long)jb_stale);
     init_gl();
+    init_dither();
+    /* power-on dissolve: the first menu of this boot only (/tmp is empty after a boot), never on the way back from a game */
+    int intro = 0; double intro_t0 = -1;
+    if (!resume && !getenv("R36_NOINTRO")) {
+        char mp[PATH_MAX]; snprintf(mp, sizeof mp, "%s/r36menu-intro", tmpdir_);
+        if (access(mp, F_OK)) { intro = 1; FILE *f = fopen(mp, "w"); if (f) fclose(f); LOG("intro: power-on dissolve"); }
+    }
     if (!pthread_create(&pth, NULL, poll_thread, NULL)) { pth_on = 1; pthread_detach(pth); }
     if (!pthread_create(&ath, NULL, art_thread, NULL)) { ath_on = 1; pthread_detach(ath); }
     LOG("startup: gl ready at %.0fms, threads poll=%d art=%d", wall_ms() - t_scan0, pth_on, ath_on);
@@ -1217,7 +1285,7 @@ int main(int argc, char **argv) {
             int rg = 0; for (int g = 0; g < sys[i].ng; g++) if (!strcmp(sys[i].g[g].path, tb + 1)) rg = g;
             list_place(&lists[i], rg, sys[i].ng); saves_scan(&sys[i]); go("in", i, 0, "resume", 0); }
     }
-    ainit(&art_fade, 1); boot_fade.from = 0; boot_fade.to = 1; boot_fade.t0 = 0; boot_fade.dur = 150;
+    ainit(&art_fade, 1); boot_fade.from = 0; boot_fade.to = 1; boot_fade.t0 = 0; boot_fade.dur = intro ? 1 : 150;
     ainit(&launch_fade, 0);
     art_t_sel = 0;
 
@@ -1240,7 +1308,7 @@ int main(int argc, char **argv) {
         SDL_Event e;
         /* idle: wait for input (no frames, no power); busy: just poll */
         int busy = !adone(&body_a, now) || !adone(&hdr_x, now) || !adone(&cl()->scr, now) || !adone(&cl()->bar, now) ||
-                   !adone(&boot_fade, now) || launching || !adone(&art_fade, now) || art_pending();
+                   !adone(&boot_fade, now) || intro || launching || !adone(&art_fade, now) || art_pending();
         busy = busy || hold_dir || (script && script[script_i]) || shot_pending;
         { static int settle; int b0 = busy; busy = busy || settle; settle = b0; } /* one more frame after the last busy one: draws the final resting position and ends the slide line on time */
         int have_ev = busy ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e, 500);
@@ -1347,11 +1415,24 @@ int main(int argc, char **argv) {
         draw_art(now);
         draw_status();
         if (nsys == 0) { char m[200]; snprintf(m, sizeof m, "No games in %s/<system>", root1); label(16, 300, 2, m, 38, 0.67f, 1); flush(atlas, GL_NEAREST); }
-        float fa = 1.0f - (float)aval(&boot_fade, now); if (launching) fa = (float)aval(&launch_fade, now);
+        int power = launching && (pend == M_OFF + 1 || pend == M_REBOOT + 1);
+        float fa = 1.0f - (float)aval(&boot_fade, now); if (launching) fa = power ? 0 : (float)aval(&launch_fade, now);
         if (fa > 0.003f) { box(0, 0, W, H, 0, fa); flush(atlas, GL_NEAREST); }
+        if (intro) {   /* splash on top, leaving cell by cell */
+            double e = intro_t0 < 0 ? 0 : now - intro_t0 - IN_HOLD; float t = e <= 0 ? 0 : e >= IN_MS ? 1 : (float)(e / IN_MS);
+            dither(t, 1, 1); scan_line(t);
+            if (t >= 1) { intro = 0; LOG("intro: done"); }
+        }
+        if (power) {   /* menu -> splash -> black */
+            double e = now - launch_fade.t0, o = e - OUT_MS - OUT_HOLD;
+            float t = e >= OUT_MS ? 1 : (float)(e / OUT_MS), t2 = o <= 0 ? 0 : o >= OUT_MS ? 1 : (float)(o / OUT_MS);
+            dither(t, 0, 1); scan_line(t);
+            if (t2 > 0) { dither(t2, 0, 0); scan_line(t2); }
+        }
         tf3 = wall_ms();
         if (shot_pending && shot_path && now >= 0) { save_ppm(shot_path); shot_pending = 0; }
         SDL_GL_SwapWindow(win);
+        if (intro && intro_t0 < 0) intro_t0 = now_real();   /* the clock starts when the first frame is on screen, so a slow first frame does not eat the dissolve */
         tf4 = wall_ms();
         if (tf4 - tf1 > 80) LOG("slowframe: total=%.0fms draw=%.0fms swap=%.0fms (swap waits for the GPU/display)", tf4 - tf1, tf3 - tf1, tf4 - tf3);
 

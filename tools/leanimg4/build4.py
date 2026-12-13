@@ -61,7 +61,7 @@ STOCK_DTB = '/Users/faka/code/r36s/backup/BOOT_files/rk3326-r35s-linux.dtb'   # 
 REMOVE = ['Image', 'uInitrd', 'boot.ini', 'rk3326-r36s-linux.dtb', 'rk3326-r45h-linux.dtb', 'SELECT MODEL MAC_OSX.sh', 'SELECT MODEL.bat', 'DTB SELECTOR.apk',
           'rg351mp-uboot.dtb', 'rg351p-uboot.dtb', 'rg351v-uboot.dtb', 'low_battery.bmp']
 REMOVE_DIRS = ['dtb', 'BMPs']
-KEEP = ['logo.bmp']
+KEEP = ['logo.bmp']   # the loader shows it; the build overwrites it with our own (below)
 
 
 def sh(p): return hashlib.sha256(open(p, 'rb').read()).hexdigest()
@@ -109,6 +109,12 @@ def main():
     for n in REMOVE_DIRS: mt(tmp, 'mdeltree', '::' + n)
     for src, dst in FILES.items(): mt(tmp, 'mcopy', '-o', os.path.join(card, src), '::' + dst)
     mt(tmp, 'mcopy', '-o', os.path.join(HERE, 'boot.ini'), '::boot.ini')
+    # boot picture: our name, drawn by the menu itself, so the loader's still image and the menu's first frame are the same pixels
+    subprocess.run([os.path.join(REPO, 'tools/r36menu/build_mac.sh')], check=True, capture_output=True)
+    logo = os.path.join(d, 'logo.bmp')
+    subprocess.run([os.path.join(REPO, 'tools/r36menu/out/r36menu_mac')], env=dict(os.environ, R36_SPLASH_BMP=logo), check=True)
+    assert os.path.getsize(logo) == 54 + 640 * 480 * 3, 'boot picture size'
+    mt(tmp, 'mcopy', '-o', logo, '::logo.bmp')
     log('BOOT after:', mt(tmp, 'mdir', '::').decode().strip().split('\n')[-2:])
     # ---- rootfs
     dtbb = open(os.path.join(card, 'rk3326-y3506.dtb'), 'rb').read()

@@ -1,5 +1,5 @@
 #!/bin/bash
-export R36_NOSOUND=1
+export R36_NOSOUND=1 R36_NOINTRO=1   # the power-on dissolve has its own test (test_intro.sh)
 # Mac test: scripted input on a fake roms dir. Usage: test_mac.sh [outdir]   (screenshots as PPM, run log, run.txt)
 # Script tokens: u d l r (d-pad) a b L R (shoulders) t (Start), x y (physical A/B: InvertButtons applies), wMS (wait), sPATH (screenshot), fPATH (create file), k (SIGUSR1 = restart), q (quit). After a launch the script continues in the new process.
 # Screens: one page per system, then Settings (rows: Volume, Light, Wi-Fi, Bluetooth, Services, Reboot, Shut down). The menu opens where it was left.
