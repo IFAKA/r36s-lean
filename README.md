@@ -49,12 +49,12 @@ Lost: Wi-Fi settings and emulator settings in `/home/ark` on the system card. Ba
 - `python3 tools/leanimg4/build4.py` (about 25 s after the first run): base image + kernel 7 + dtb + CPU librga, rootfs edits in a small Alpine VM. Needs ~13 GB free disk. Paths at the top of `build4.py` point at the author's folders (kernel7 build, stock dtb, base leanimg3 image); change them for your machine.
 - `python3 tools/leanimg4/verify.py IMG` checks the image (must print `verify: 0 FAIL`); `smoke.py IMG` boots the rootfs under systemd in a VM (hardware units fail there, that is expected).
 - Write a card: `sudo tools/leanimg4/flash.sh diskN IMG` (writes loader, boot and root; leaves the games partition alone).
-- `tools/kernel7`: kernel 7 helpers. `mkdtb7.py` builds the R36S dtb from the ROCKNIX dtb plus the console's stock panel data; `rga_cpu.c` + `buildrga.sh` build a drop-in CPU librga.so.2 with every symbol of the real one.
+- `tools/kernel7`: kernel 7 helpers. `mkdtb7.py` builds the R36S dtb from the ROCKNIX dtb plus the console's stock panel data; `mkinitrd7.py` and `lzoz.c` build the initrd.
+- `tools/leanimg4/rga`: `rga_cpu.c` + `buildrga.sh` build a drop-in CPU librga.so.2 with every symbol of the real one.
 
 ## Parts
 - `tools/r36menu`: the menu (list + box art + short animations). `build_mac.sh` and `test_mac.sh` for the Mac, `build.sh` cross-builds aarch64 with zig. The menu closes while a game runs.
 - `tools/leanlite`: on-console installer and undo (journald in RAM, services off at boot and on demand, menu as front end with a 10 s watchdog and fallback to EmulationStation).
-- `tools/ramcheck`: measure-only script, writes boot memory and per-program RSS to the card.
 - `docs/`: where the 1 GB goes, and the keep/remove table with prior art.
 
 ## Power-on beep fix (proven on the device)
