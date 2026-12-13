@@ -195,7 +195,7 @@ teardown >/dev/null 2>&1
 mkdir -p "$G" && cd "$G" || { log "cannot create $G"; exit 0; }
 echo 0x1d6b > idVendor; echo 0x0104 > idProduct; echo 0x0100 > bcdDevice; echo 0x0200 > bcdUSB
 mkdir -p strings/0x409 configs/c.1/strings/0x409 "functions/$FN"
-echo r36s-usbdev > strings/0x409/serialnumber; echo ArkOS > strings/0x409/manufacturer; echo "R36S (USB network)" > strings/0x409/product
+echo r36s-usbdev > strings/0x409/serialnumber; echo FAKA > strings/0x409/manufacturer; echo "R36S (USB network)" > strings/0x409/product
 echo "USB network" > configs/c.1/strings/0x409/configuration; echo 100 > configs/c.1/MaxPower
 echo $DEVMAC > "functions/$FN/dev_addr"; echo $HOSTMAC > "functions/$FN/host_addr"
 ln -s "$G/functions/$FN" configs/c.1/ || { log "cannot link function"; exit 0; }

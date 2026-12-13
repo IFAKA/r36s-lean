@@ -27,7 +27,7 @@ r36_gadget_up() {     # $1 = device side MAC, $2 = host side MAC
     mkdir -p "$g" && cd "$g" || exit 1
     echo 0x1d6b > idVendor; echo 0x0104 > idProduct; echo 0x0100 > bcdDevice; echo 0x0200 > bcdUSB
     mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/ecm.usb0
-    echo r36s0001 > strings/0x409/serialnumber; echo ArkOS > strings/0x409/manufacturer; echo R36S > strings/0x409/product
+    echo r36s0001 > strings/0x409/serialnumber; echo FAKA > strings/0x409/manufacturer; echo R36S > strings/0x409/product
     echo "USB network" > configs/c.1/strings/0x409/configuration; echo 250 > configs/c.1/MaxPower
     echo "$dev" > functions/ecm.usb0/dev_addr; echo "$host" > functions/ecm.usb0/host_addr
     ln -s "$g/functions/ecm.usb0" configs/c.1/ecm.usb0 && echo "$udc" > UDC' sh "$g" "$1" "$2" "$udc"
