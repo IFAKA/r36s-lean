@@ -568,12 +568,23 @@ typedef struct { int sel; Anim scr, bar; } List;
 static List *lists;          /* lists[nsys + 1] */
 static int page, back_page;
 static Anim hdr_x, body_a;
+static char foot[2][48], foot_prev[2][48];   /* bottom line: left and right text, now and on the page just left */
 static Anim launch_fade, boot_fade; static int launching, launch_s, launch_g;
 static int pend;               /* what the launch fade leads to: 0 game, else 1 + the Settings row (shut down, reboot, services) */
 static int sure;               /* Shut down was picked once: a second A powers off */
 enum { M_VOL, M_BRI, M_WIFI, M_BT, M_SERV, M_REBOOT, M_OFF, NSET };
 static const char *set_items[NSET] = {"Volume", "Light", "Wi-Fi", "Bluetooth", "Services", "Reboot", "Shut down"};
 static volatile int vol = -1, bri = -1, wifi_st = -1, bt_st = -1;
+/* Settings: A on Volume or Light starts editing (left/right change the value, A keeps, B puts the old value back) */
+static int edit = -1, edit_orig = -1;
+static volatile int p_vol_set = -1, p_bri_set = -1;
+/* Wi-Fi / Bluetooth: the row says what is happening until the toggle script ends; "failed" stays for 3 s */
+#define TOGGLE_MS 20000
+static volatile int busy_row = -1, fail_row = -1; static double busy_until, fail_until;
+static const char *toggle_cmd(int row) {
+    const char *k = row == M_WIFI ? "R36_CMD_WIFI" : "R36_CMD_BT", *def = row == M_WIFI ? "/usr/local/bin/toggle_wifi.sh" : "/usr/local/bin/toggle_bt.sh";
+    const char *v = getenv(k); return v ? v : access(def, X_OK) ? NULL : def;
+}
 static volatile sig_atomic_t want_restart;
 static void on_sig(int sg) { (void)sg; want_restart = 1; }
 /* command from env or default; all of them can be replaced for the Mac test */
@@ -594,6 +605,8 @@ static int read_state(const char *name) {
     char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", tmpdir_, name); FILE *f = fopen(p, "r"); int v = -1;
     if (f) { if (fscanf(f, "%d", &v) != 1) v = -1; fclose(f); } return v;
 }
+/* state file of the status service; without the service: no wlan0 interface means off (the service's own rule) */
+static int wifi_read(void) { int w = read_state("es-wifi-state"); return w >= 0 ? w : access("/sys/class/net/wlan0", F_OK) ? 0 : 1; }
 static volatile int battery = -1; static char bat_path[PATH_MAX];
 static volatile int bat_state;       /* 0 on battery, 1 charging, 2 full */
 static volatile int usb_st;          /* 0 no computer, 1 linked, 2 sending or receiving */
@@ -634,8 +647,9 @@ static void list_select(int sel, double now) {
 /* ONE function for every page change. dir +1/-1: the header text comes from the right/left; 0: only the body fades. */
 static void go(const char *kind, int tpg, int dir, const char *reason, double now) {
     trans_log(kind, tpg, "started", reason, now);
+    memcpy(foot_prev, foot, sizeof foot);
     int was_set = page == nsys;
-    page = tpg; sure = 0;
+    page = tpg; sure = 0; edit = -1;
     int is_set = page == nsys;
     if (is_set != was_set) { on_settings = is_set; if (is_set) p_refresh = 1; poll_wake(); }
     ainit(&body_a, 0); aset(&body_a, 1, now, DUR_PAGE);
@@ -722,23 +736,31 @@ static void *poll_thread(void *arg) {
         if (t0 - last_bat >= 2000) { int v = bat_read(), c = chg_read(); if (v != battery || c != bat_state) { battery = v; bat_state = c; ch = 1; } last_bat = t0; }
         if (t0 - last_usb >= 900) { ch |= usb_read(t0); last_usb = t0; }
         if (t0 - last_free >= 30000) { int v = free_read(); if (v != free_mb) { free_mb = v; ch = 1; } last_free = t0; }
-        { int w = read_state("es-wifi-state"), b = read_state("es-bt-state"); if (w != wifi_st || b != bt_st) { wifi_st = w; bt_st = b; ch = 1; } }
+        { int w = wifi_read(), b = read_state("es-bt-state"); if (w != wifi_st || b != bt_st) { wifi_st = w; bt_st = b; ch = 1; } }
         while (p_vol_steps) { int d = p_vol_steps > 0 ? 1 : -1; p_vol_steps -= d; double a = wall_ms();
             run_fg(d > 0 ? envcmd("R36_VOL_UP", "amixer -q sset Master 5%+") : envcmd("R36_VOL_DOWN", "amixer -q sset Master 5%-"));
             vol = run_get(envcmd("R36_VOL_GET", "amixer sget Master | awk -F'[][]' '/%/ {gsub(\"%\",\"\",$2); print $2; exit}'")); LOG("volume: %d (%.0fms)", vol, wall_ms() - a); ch = 1; }
         while (p_bri_steps) { int d = p_bri_steps > 0 ? 1 : -1; p_bri_steps -= d; double a = wall_ms();
             run_fg(d > 0 ? envcmd("R36_BRI_UP", "brightnessctl s 5%+") : envcmd("R36_BRI_DOWN", "brightnessctl s 5%-"));
             bri = run_get(envcmd("R36_BRI_GET", "brightnessctl -m | cut -d, -f4 | tr -d %")); LOG("brightness: %d (%.0fms)", bri, wall_ms() - a); ch = 1; }
+        if (p_vol_set >= 0) { int v = p_vol_set; p_vol_set = -1; char c[1024]; snprintf(c, sizeof c, "%s %d%%", envcmd("R36_VOL_SET", "amixer -q sset Master"), v); run_fg(c);
+            vol = run_get(envcmd("R36_VOL_GET", "amixer sget Master | awk -F'[][]' '/%/ {gsub(\"%\",\"\",$2); print $2; exit}'")); LOG("volume: back to %d", vol); ch = 1; }
+        if (p_bri_set >= 0) { int v = p_bri_set; p_bri_set = -1; char c[1024]; snprintf(c, sizeof c, "%s %d%%", envcmd("R36_BRI_SET", "brightnessctl s"), v); run_fg(c);
+            bri = run_get(envcmd("R36_BRI_GET", "brightnessctl -m | cut -d, -f4 | tr -d %")); LOG("brightness: back to %d", bri); ch = 1; }
+        if (busy_row >= 0) { int rc = read_state("r36-toggle-rc");
+            if (rc == 0) { LOG("toggle: %s done", set_items[busy_row]); busy_row = -1; p_refresh = 2; ch = 1; }
+            else if (rc > 0 || t0 > busy_until) { LOG("toggle: %s failed (%s %d)", set_items[busy_row], rc > 0 ? "exit" : "timeout", rc); fail_row = busy_row; fail_until = t0 + 3000; busy_row = -1; ch = 1; } }
+        if (fail_row >= 0 && t0 > fail_until) { fail_row = -1; ch = 1; }
         if (p_refresh) { int r = p_refresh; p_refresh = 0;
             if (r == 1) { vol = run_get(envcmd("R36_VOL_GET", "amixer sget Master | awk -F'[][]' '/%/ {gsub(\"%\",\"\",$2); print $2; exit}'")); bri = run_get(envcmd("R36_BRI_GET", "brightnessctl -m | cut -d, -f4 | tr -d %")); ch = 1; }
             else usleep(1000000); /* after a toggle: give the status daemon a moment, then re-read the state files */
-            { int w = read_state("es-wifi-state"), b = read_state("es-bt-state"); if (w != wifi_st || b != bt_st) { wifi_st = w; bt_st = b; ch = 1; } } }
+            { int w = wifi_read(), b = read_state("es-bt-state"); if (w != wifi_st || b != bt_st) { wifi_st = w; bt_st = b; ch = 1; } } }
         if (on_settings && t0 - last_hw >= 1000) { /* the hardware keys change the volume outside the menu (ogage): show the real value while Settings is shown */
             int v = run_get(envcmd("R36_VOL_GET", "amixer sget Master | awk -F'[][]' '/%/ {gsub(\"%\",\"\",$2); print $2; exit}'")), b = run_get(envcmd("R36_BRI_GET", "brightnessctl -m | cut -d, -f4 | tr -d %"));
             if (v != vol || b != bri) { vol = v; bri = b; ch = 1; } last_hw = t0; }
         if (ch) push_wake();
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
-        pthread_mutex_lock(&pmx); if (!p_vol_steps && !p_bri_steps && !p_refresh && !p_stop) pthread_cond_timedwait(&pcv, &pmx, &ts); int st = p_stop; pthread_mutex_unlock(&pmx);
+        pthread_mutex_lock(&pmx); if (!p_vol_steps && !p_bri_steps && p_vol_set < 0 && p_bri_set < 0 && !p_refresh && !p_stop) pthread_cond_timedwait(&pcv, &pmx, &ts); int st = p_stop; pthread_mutex_unlock(&pmx);
         if (st) break;
     }
     return NULL;
@@ -753,13 +775,25 @@ static void set_adjust(int row, int dir) {
 static void set_pick(double now) {
     int row = lists[nsys].sel;
     if (row == M_WIFI || row == M_BT) {
-        run_bg(row == M_WIFI ? envcmd("R36_CMD_WIFI", "/usr/local/bin/toggle_wifi.sh") : envcmd("R36_CMD_BT", "/usr/local/bin/toggle_bt.sh"));
-        LOG("toggle: %s", set_items[row]); p_refresh = 2; poll_wake(); return; /* state file is re-read in 1 s, then every 2 s */
+        const char *cmd = toggle_cmd(row);
+        if (!cmd || busy_row >= 0) return;
+        char rc[PATH_MAX], c[PATH_MAX + 1100]; snprintf(rc, sizeof rc, "%s/r36-toggle-rc", tmpdir_); unlink(rc);
+        snprintf(c, sizeof c, "(%s); echo $? > '%s'", cmd, rc);
+        fail_row = -1; busy_until = wall_ms() + TOGGLE_MS; busy_row = row; run_bg(c);
+        LOG("toggle: %s", set_items[row]); poll_wake(); return;
     }
-    if (row == M_VOL || row == M_BRI) return;
+    if (row == M_VOL || row == M_BRI) { edit = row; edit_orig = row == M_VOL ? vol : bri; LOG("edit: %s from %d", set_items[row], edit_orig); return; }
     if (row == M_OFF && !sure) { sure = 1; LOG("settings: shut down asked, press again"); return; }
     if (row == M_OFF || row == M_REBOOT) led_status(1);
     launching = 1; pend = row + 1; ainit(&launch_fade, 0); aset(&launch_fade, 1, now, row != M_SERV ? 2 * OUT_MS + OUT_HOLD : DUR_LAUNCH);
+}
+static void edit_end(int undo) {
+    if (edit < 0) return;
+    if (undo && edit_orig >= 0) {
+        if (edit == M_VOL) { p_vol_steps = 0; p_vol_set = edit_orig; } else { p_bri_steps = 0; p_bri_set = edit_orig; }
+        poll_wake();
+    }
+    LOG("edit: %s %s", set_items[edit], undo ? "undone" : "kept"); edit = -1;
 }
 static void do_launch(double now) {
     if (!in_games() || launching) return;
@@ -946,6 +980,24 @@ static void sizestr(long long z, char *o, size_t n) {
     if (z < 0) snprintf(o, n, "-"); else if (z >= 1000000000LL) snprintf(o, n, "%.2f GB", z / 1e9);
     else if (z >= 1000000) snprintf(o, n, "%.1f MB", z / 1e6); else snprintf(o, n, "%lld kB", (z + 999) / 1000);
 }
+/* bottom line: what stays the same from one page to the next does not fade; only changed text does */
+static void draw_footer(double now) {
+    float pa = (float)aval(&body_a, now); if (pa > 1) pa = 1;
+    List *p = cl(); int r = p->sel; foot[0][0] = foot[1][0] = 0;
+    if (page == nsys) {
+        const char *ok = invert ? "B" : "A", *no = invert ? "A" : "B";
+        if (free_mb >= 0 && edit < 0) { if (free_mb >= 10000) snprintf(foot[0], sizeof foot[0], "FREE %.1f GB", free_mb / 1000.0); else snprintf(foot[0], sizeof foot[0], "FREE %d MB", free_mb); }
+        if (edit >= 0) snprintf(foot[1], sizeof foot[1], "< > change  %s keep  %s undo", ok, no);
+        else if (r == M_VOL || r == M_BRI) snprintf(foot[1], sizeof foot[1], "%s change", ok);
+        else if ((r == M_WIFI || r == M_BT) && busy_row >= 0) snprintf(foot[1], sizeof foot[1], "please wait");
+        else if ((r == M_WIFI || r == M_BT) && toggle_cmd(r)) snprintf(foot[1], sizeof foot[1], "%s turn %s", ok, (r == M_WIFI ? wifi_st : bt_st) > 0 ? "off" : "on");
+        else if (r >= M_SERV) snprintf(foot[1], sizeof foot[1], "%s select", ok);
+    } else { snprintf(foot[0], sizeof foot[0], "%d/%d", r + 1, count_of()); snprintf(foot[1], sizeof foot[1], "* favorite  S save"); }
+    box(8, 456, W - 16, 1, 0.27f, 1);
+    if (foot[0][0]) label(8, 462, 2, foot[0], 0, page == nsys ? 0.4f : 0.8f, strcmp(foot[0], foot_prev[0]) ? pa : 1);
+    if (foot[1][0]) rlabel(W - 8, 462, 2, foot[1], 0.4f, strcmp(foot[1], foot_prev[1]) ? pa : 1);
+    flush(atlas, GL_NEAREST);
+}
 static void draw_body(double now) {
     float pa = (float)aval(&body_a, now); if (pa <= 0.003f) return;
     List *p = cl(); int n = count_of(); int games = in_games();
@@ -957,11 +1009,13 @@ static void draw_body(double now) {
     for (int i = i0; i < n && i <= scr + VIS + 1; i++) {
         float y = LY + (float)(i - scr) * RH + 3;
         int on = fabs(i - bar) < 0.5; float fg = on ? 0.0f : 0.67f, dim = on ? 0.0f : 0.4f;
-        const char *name; char val[32] = "";
+        const char *name; char val[32] = ""; int pct = -2;   /* -2: no bar in this row */
+        if (edit >= 0 && i != edit) fg = 0.25f, dim = 0.2f;
         if (page == nsys) {
             name = set_items[i];
-            if (i == M_VOL || i == M_BRI) { int v = i == M_VOL ? vol : bri; if (v >= 0) snprintf(val, sizeof val, "< %d%% >", v); else snprintf(val, sizeof val, "< ? >"); }
-            else if (i == M_WIFI || i == M_BT) { int st = i == M_WIFI ? wifi_st : bt_st; snprintf(val, sizeof val, "%s", st < 0 ? "?" : st == 0 ? "off" : "on"); }
+            if (i == M_VOL || i == M_BRI) { pct = i == M_VOL ? vol : bri; if (pct >= 0) snprintf(val, sizeof val, "%4d%%", pct); else pct = -1, snprintf(val, sizeof val, "    ?"); }
+            else if (i == M_WIFI || i == M_BT) { int st = i == M_WIFI ? wifi_st : bt_st;
+                snprintf(val, sizeof val, "%s", busy_row == i ? (st < 0 ? "working ..." : st == 0 ? "turning on ..." : "turning off ...") : fail_row == i ? "failed" : !toggle_cmd(i) ? "not available" : st < 0 ? "?" : st == 0 ? "off" : "on"); }
             else if (i == M_OFF && sure) snprintf(val, sizeof val, "press %s again", invert ? "B" : "A");
         } else {
             const Game *g = &sys[page].g[i]; name = g->name;
@@ -970,12 +1024,15 @@ static void draw_body(double now) {
         }
         label(LX + 8, y, 2, name, games ? (sys[page].g[i].fav || sys[page].g[i].save ? 21 : 23) : (lw - 24) / 16 - (int)strlen(val), fg, pa);
         if (val[0]) rlabel(LX + lw - 8, y, 2, val, dim, pa);
+        if (pct > -2) { /* 20 segments of 5% each; the arrows show only while editing */
+            float bx = LX + lw - 8 - 5 * 16 - 12 - 16 - 200;
+            for (int k = 0; k < 20; k++) box(bx + k * 10, y + 1, 8, 14, k * 5 < pct ? fg : on ? 0.75f : 0.15f, pa);
+            if (edit == i) { label(bx - 24, y, 2, "<", 0, fg, pa); label(bx + 206, y, 2, ">", 0, fg, pa); }
+        }
     }
     flush(atlas, GL_NEAREST);
     set_clip(0);
-    box(8, 456, W - 16, 1, 0.27f, pa);
     if (!games) {
-        if (free_mb >= 0) { char fr[32]; if (free_mb >= 10000) snprintf(fr, sizeof fr, "FREE %.1f GB", free_mb / 1000.0); else snprintf(fr, sizeof fr, "FREE %d MB", free_mb); label(8, 462, 2, fr, 0, 0.4f, pa); }
         flush(atlas, GL_NEAREST); return;
     }
     if (n > VIS) {
@@ -994,8 +1051,6 @@ static void draw_body(double now) {
     ago(g->last, v[3], sizeof v[3]);
     snprintf(v[4], sizeof v[4], "%s", !s->saves_known ? "-" : g->save ? "yes" : "none");
     for (int i = 0; i < 5; i++) { label(AX, 282 + i * 22, 2, k[i], 0, 0.4f, pa); rlabel(W - 8, 282 + i * 22, 2, v[i], 0.8f, pa); }
-    char pos[48]; snprintf(pos, sizeof pos, "%d/%d", p->sel + 1, n); label(8, 462, 2, pos, 0, 0.8f, pa);
-    rlabel(W - 8, 462, 2, "* favorite  S save", 0.4f, pa);
     flush(atlas, GL_NEAREST);
 }
 static void draw_art(double now) {
@@ -1401,19 +1456,22 @@ int main(int argc, char **argv) {
         (void)got;
         if (!scripted && dir_down && (act == A_UP || act == A_DOWN)) { hold_dir = act == A_UP ? -1 : 1; hold_next = now + 350; }
         else if (hold_dir && now >= hold_next) { act = hold_dir < 0 ? A_UP : A_DOWN; hold_next = now + 70; }
-        int sd_sel = cl()->sel, sd_pg = page, sd_l = launching, sd_sure = sure;
+        int sd_sel = cl()->sel, sd_pg = page, sd_l = launching, sd_sure = sure, sd_edit = edit;
         if (act && launching) { if (act == A_OK || act == A_BACK || act == A_LEFT || act == A_RIGHT || act == A_L || act == A_R) trans_log(act == A_OK ? "in" : act == A_BACK ? "back" : "lr", page, "skipped", "launching", now); }
+        else if (act && edit >= 0 && act != A_L && act != A_R && act != A_START) { /* editing a value: only left/right, A and B do something */
+            if (act == A_LEFT || act == A_RIGHT) set_adjust(edit, act == A_LEFT ? -1 : 1);
+            else if (act == A_OK || act == A_BACK) edit_end(act == A_BACK);
+        }
         else if (act) {
             int sel = cl()->sel; int on_set = page == nsys;
+            edit_end(0);
             switch (act) {
             case A_UP: case A_DOWN: { int n = count_of(); if (n > 0) list_select((sel + (act == A_UP ? n - 1 : 1)) % n, now); break; }   /* wraps round */
             case A_PGUP: list_select(sel - 10, now); break;
             case A_PGDN: list_select(sel + 10, now); break;
-            case A_LEFT: case A_RIGHT: /* owner 2026-12-13: left/right switch system like L/R. They go round the systems only, so they never land on Settings, where they change Volume and Light */
-                if (on_set && (sel == M_VOL || sel == M_BRI)) { set_adjust(sel, act == A_LEFT ? -1 : 1); break; }
-                /* fall through */
+            case A_LEFT: case A_RIGHT: /* owner 2026-12-13: left/right switch page like L/R; on Settings they change a value only after A */
             case A_L: case A_R: { int d = act == A_L || act == A_LEFT ? -1 : 1;
-                int n = (act == A_LEFT || act == A_RIGHT) && !on_set ? nsys : NPAGE;
+                int n = NPAGE;
                 if (n > 1) { int to = (page + d + n) % n; if (to < nsys) saves_scan(&sys[to]); if (to == nsys) back_page = page; go("lr", to, d, d < 0 ? "prev-page" : "next-page", now); }
                 break; }
             case A_START: settings_toggle(now); break;
@@ -1430,7 +1488,8 @@ int main(int argc, char **argv) {
         if (act) { /* sound: from what the action changed */
             if ((launching && !sd_l) || sure != sd_sure) snd(S_SELECT, now);
             else if (page != sd_pg) snd(act == A_BACK || (act == A_START && sd_pg == nsys) ? S_BACK : act == A_START ? S_ENTER : S_SWITCH, now);
-            else if (cl()->sel != sd_sel || (page == nsys && (cl()->sel == M_VOL || cl()->sel == M_BRI) && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
+            else if (edit != sd_edit) snd(act == A_BACK ? S_BACK : S_ENTER, now);
+            else if (cl()->sel != sd_sel || (edit >= 0 && (act == A_LEFT || act == A_RIGHT))) snd(S_TICK, now);
         }
         if (adev && snd_until && now > snd_until + SND_GRACE_MS) { SDL_CloseAudioDevice(adev); adev = 0; snd_until = 0; LOG("sound: device closed (idle)"); log_drain(); }
         /* picture of the selected game: worker decodes, this thread uploads small chunks; nothing while an animation runs */
@@ -1442,6 +1501,7 @@ int main(int argc, char **argv) {
         glViewport(0, 0, dw, dh); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
         draw_header(now);
         draw_body(now);
+        draw_footer(now);
         draw_art(now);
         draw_status();
         if (nsys == 0) { char m[200]; snprintf(m, sizeof m, "No games in %s/<system>", root1); label(16, 300, 2, m, 38, 0.67f, 1); flush(atlas, GL_NEAREST); }

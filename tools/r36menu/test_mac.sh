@@ -35,12 +35,14 @@ export R36_GPTOKEYB="$D/testdata/fake_gptokeyb.sh" R36_GPTK="$D/testdata/fake.gp
 export R36_VOL_GET="$D/testdata/fakectl.sh vol get" R36_VOL_UP="$D/testdata/fakectl.sh vol up" R36_VOL_DOWN="$D/testdata/fakectl.sh vol down"
 export R36_BRI_GET="$D/testdata/fakectl.sh bri get" R36_BRI_UP="$D/testdata/fakectl.sh bri up" R36_BRI_DOWN="$D/testdata/fakectl.sh bri down"
 export R36_CMD_WIFI="echo 2 > $O2/tmp/es-wifi-state" R36_CMD_BT="echo 0 > $O2/tmp/es-bt-state"
-export R36_SCRIPT="w700,s$O2/1_start.ppm,L,L,w600,s$O2/2_tools.ppm,a,w2500,s$O2/3_after_tool.ppm,R,R,w600,x,b,w600,s$O2/4_gba_fav_roms2.ppm,a,w700,b,w2500,s$O2/6_after_game.ppm,t,w400,r,r,w300,s$O2/7_vol.ppm,d,l,w300,s$O2/8_bri.ppm,d,b,d,b,w1500,s$O2/9_wifi_bt.ppm,a,w400,f$O2/roms2/gba/Added Later.gba,k,w1500,s$O2/10_after_restart.ppm,q"
+export R36_SCRIPT="w700,s$O2/1_start.ppm,L,L,w600,s$O2/2_tools.ppm,a,w2500,s$O2/3_after_tool.ppm,R,R,w600,x,b,w600,s$O2/4_gba_fav_roms2.ppm,a,w700,b,w2500,s$O2/6_after_game.ppm,t,w400,a,r,r,a,w300,s$O2/7_vol.ppm,d,a,l,a,w300,s$O2/8_bri.ppm,d,a,w5000,d,a,w3000,s$O2/9_wifi_bt.ppm,a,w400,f$O2/roms2/gba/Added Later.gba,k,w1500,s$O2/10_after_restart.ppm,q"
 unset R36_RESUME R36_SCRIPT_I
 rm -f "$O2/roms/run.txt"
 "$D/out/r36menu_mac" > "$O2/stdout.txt" 2>&1 || echo "exit code $?"
 echo "=== scenario 2 run.txt"; cat "$O2/roms/run.txt" 2>/dev/null || echo "(no run.txt)"
 echo "--- vol/bri files: $(cat "$O2/fake/vol") $(cat "$O2/fake/bri")"
+fail2=0; [ "$(cat "$O2/fake/vol") $(cat "$O2/fake/bri")" = "70 35" ] || fail2=1; for w in "toggle: Wi-Fi done" "toggle: Bluetooth done"; do grep -q "$w" "$O2/test.log" || fail2=1; done
+echo "=== scenario 2 settings rows: $([ $fail2 = 0 ] && echo PASS || echo FAIL)"
 echo "--- log"; grep -v '^key\|^input\|^joy' "$O2/test.log" | grep -E "settings|hidden|tools|cfg:|game:|launch:|volume|brightness|toggle|restart|slide|exit" | head -40
 # flags at start: es-sysrestart / es-shutdown (no window opens)
 export R36_CMD_REBOOT="echo reboot-by-flag >> $O2/roms/flags.txt" R36_CMD_OFF="echo poweroff-by-flag >> $O2/roms/flags.txt"; unset R36_SCRIPT R36_SCRIPT_I
@@ -155,4 +157,35 @@ echo "=== scenario 10 plays: $([ $fail10 = 0 ] && echo PASS || echo FAIL)"
 st=$(head -1 "$O10/roms/.r36menu-state" | cut -f2); echo "scenario 10 saved page: [$st] (want psx)"; [ "$st" = psx ] || fail10=1
 grep -q "sel	psx	.*Final Fantasy" "$O10/roms/.r36menu-state" || fail10=1
 echo "=== scenario 10 last place: $([ $fail10 = 0 ] && echo PASS || echo FAIL)"
-[ "$fail1$fail6$fail7$fail8$fail8b$fail9$fail10" = 0000000 ]
+# ---- scenario 11: Settings editing: A starts it, left/right change, B undoes, A keeps; Wi-Fi says what is happening; a failing toggle says so
+O11="$O/s11"; mkdir -p "$O11/tmp" "$O11/fake"; cp -R "$D/testdata/roms" "$O11/roms"; cp -R "$D/testdata/roms2" "$O11/roms2"
+echo 60 > "$O11/fake/vol"; echo 40 > "$O11/fake/bri"; echo 0 > "$O11/tmp/es-wifi-state"; echo 0 > "$O11/tmp/es-bt-state"
+export R36_ROOT="$O11/roms" R36_ROOT2="$O11/roms2" R36_LOG="$O11/test.log" R36_TMPDIR="$O11/tmp"
+F="$D/testdata/fakectl.sh"
+export R36_VOL_GET="$F vol get" R36_VOL_UP="$F vol up" R36_VOL_DOWN="$F vol down" R36_VOL_SET="$F vol set"
+export R36_BRI_GET="$F bri get" R36_BRI_UP="$F bri up" R36_BRI_DOWN="$F bri down" R36_BRI_SET="$F bri set"
+export R36_CMD_WIFI="sleep 1; echo 2 > '$O11/tmp/es-wifi-state'" R36_CMD_BT="exit 1"
+export R36_SCRIPT="w700,t,w700,s$O11/1_browse.ppm,a,r,r,w600,s$O11/2_edit.ppm,b,w600,s$O11/3_undone.ppm,a,l,w600,a,d,a,r,w600,a,d,a,w300,s$O11/4_wifi_busy.ppm,w3500,s$O11/5_wifi_on.ppm,d,a,w1500,s$O11/6_bt_failed.ppm,r,w600,s$O11/7_left_settings.ppm,q"
+"$BIN" > /dev/null 2>&1 || true
+got="vol=$(cat "$O11/fake/vol") bri=$(cat "$O11/fake/bri")"; fail11=0
+[ "$got" = "vol=55 bri=45" ] || fail11=1
+for w in "edit: Volume undone" "volume: back to 60" "edit: Volume kept" "edit: Light kept" "toggle: Wi-Fi done" "toggle: Bluetooth failed" "from=settings to=games"; do grep -q "$w" "$O11/test.log" || { fail11=1; echo "scenario 11: missing: $w"; }; done
+echo "scenario 11 editing: $got (want vol=55 bri=45)"
+echo "=== scenario 11 settings editing: $([ $fail11 = 0 ] && echo PASS || echo FAIL)"
+unset R36_VOL_GET R36_VOL_UP R36_VOL_DOWN R36_VOL_SET R36_BRI_GET R36_BRI_UP R36_BRI_DOWN R36_BRI_SET R36_CMD_WIFI R36_CMD_BT R36_SCRIPT
+# ---- scenario 12: the bottom line stays still when it is the same on both pages, and fades only when its text changes
+O12="$O/s12"; mkdir -p "$O12/tmp"; cp -R "$D/testdata/roms" "$O12/roms"; cp -R "$D/testdata/roms2" "$O12/roms2"
+export R36_ROOT="$O12/roms" R36_ROOT2="$O12/roms2" R36_LOG="$O12/test.log" R36_TMPDIR="$O12/tmp"
+export R36_SCRIPT="w900,s$O12/a.ppm,R,w40,s$O12/b.ppm,w900,t,w40,s$O12/c.ppm,w900,s$O12/d.ppm,q"
+"$BIN" > /dev/null 2>&1 || true
+python3 -I - "$O12" <<'PY' && fail12=0 || fail12=1
+import sys
+def px(n): return open(sys.argv[1]+'/'+n+'.ppm','rb').read().split(b'\n',3)[3]
+def area(n,x0,x1,y0,y1): d=px(n); return b''.join(d[(y*640+x0)*3:(y*640+x1)*3] for y in range(y0,y1))
+ok = area('a',300,640,456,480)==area('b',300,640,456,480)            # games -> games: same hint, not faded
+ok = ok and area('c',0,640,456,458)==area('a',0,640,456,458)         # the line never fades
+ok = ok and area('c',300,640,462,480)!=area('d',300,640,462,480)     # to Settings: new text, still fading in
+sys.exit(0 if ok else 1)
+PY
+echo "=== scenario 12 still bottom line: $([ $fail12 = 0 ] && echo PASS || echo FAIL)"
+[ "$fail1$fail2$fail11$fail12$fail6$fail7$fail8$fail8b$fail9$fail10" = 0000000000 ]
