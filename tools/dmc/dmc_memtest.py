@@ -4,7 +4,7 @@
     python3 -I /run/dmc_memtest.py --ko /run/dmcset.ko          # rates: boot (332), 194, 450 MHz
 
 A measurement, not a fix. It changes no file: before the first switch all disks are remounted read-only
-(sysrq u), a hardware watchdog resets a frozen console, and every exit path reboots (sysrq b). The boot
+(sysrq u) and the btrfs system disk is frozen (fsfreeze), a hardware watchdog resets a frozen console, and every exit path reboots (sysrq b). The boot
 loader then sets the boot clock again. Capture the output on the host (ssh ... | tee); nothing is saved
 on the card. --dry-run runs only the memory test (any computer, no root, no switch, no reboot).
 
@@ -150,10 +150,14 @@ def main():
         os.sync()
         sysrq('u')
         time.sleep(5)
-        if disks_still_rw():
-            say(f'ABORT: still writable: {disks_still_rw()}')
+        # sysrq u leaves the btrfs system disk writable (console run 2026-12-14). Freeze it: no more
+        # writes reach the card, reads still work, and the reboot below ends the freeze.
+        subprocess.run(['fsfreeze', '-f', '/'], check=True, timeout=60)
+        left = [m for m in disks_still_rw() if m != '/']
+        if left:
+            say(f'ABORT: still writable: {left}')
             return
-        say('disks read-only')
+        say('other disks read-only, system disk frozen')
         if not memtest('boot-rate', a.mb, a.passes):
             return
         for r in rates:
