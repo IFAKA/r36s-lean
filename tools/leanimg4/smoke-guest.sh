@@ -109,6 +109,10 @@ ds=$(blockdev --getsize64 /dev/vda 2>/dev/null); fsz=$(btrfs filesystem show / 2
 a=1; [ -n "$tot" ] && [ -n "$ds" ] && [ "$tot" -ge $((ds - 1048576)) ] && [ -e /var/lib/r36-growfs.done ] && a=0
 r $a "S06 r36-growfs ran once and the file system fills the disk" "dev=$ds fs=$tot done-flag=$([ -e /var/lib/r36-growfs.done ] && echo yes || echo no) unit=$(systemctl show r36-growfs.service -p Result --value)"
 [ -x /opt/r36tools/Services.sh ] && grep -q r36tools /etc/emulationstation/es_systems.cfg; r $? "S07 Services.sh and R36 Tools system exist" "$(ls -la /opt/r36tools 2>&1 | tail -2 | tr '\n' ' ')"
+# S09 an ordering cycle is not a failed unit (systemd silently deletes a job), so S02 cannot see it
+jb=$(journalctl -b --no-pager -o cat 2>/dev/null); seen_sd=$(journalctl -b --no-pager -o cat _PID=1 2>/dev/null | grep -c .)
+oc=$(echo "$jb" | grep -E 'ordering cycle'); noc=$(echo "$oc" | grep -c .)
+[ "$seen_sd" -gt 0 ] && [ "$noc" = 0 ]; r $? "S09 no systemd ordering cycle in this boot's journal" "cycle-lines=$noc journal-unit-lines=$seen_sd $(echo "$oc" | grep 'deleted to break' | sort -u | tr '\n' '|' | cut -c1-300)"
 echo "SMOKE-FAILED-UNITS: $F"
 for u in $F; do echo "== $u: $(journalctl -u $u -b -n 3 --no-pager -o cat 2>&1 | tr '\n' '|' | cut -c1-300)"; done
 systemctl --failed --no-pager --plain 2>&1 | head -30

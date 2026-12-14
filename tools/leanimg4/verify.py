@@ -268,6 +268,9 @@ if V4:
     tmu = lines_of('/etc/systemd/system/tmp.mount')
     chk('BT06 /etc/systemd/system/tmp.mount: copy of the stock unit without After=swap.target (that edge pulled zram_autostart, so basic.target, in front of the menu); still mounts tmpfs on /tmp',
         'Where=/tmp' in tmu and 'What=tmpfs' in tmu and 'Type=tmpfs' in tmu and 'Before=local-fs.target umount.target' in tmu and not any('swap' in l and l.startswith(('After=', 'Requires=', 'Wants=')) for l in tmu), str(tmu)[:200])
+    zr = lines_of(SD + 'zram_autostart.service')
+    chk('BT22 zram_autostart.service: no ordering cycle (not Before=swap.target and not wanted by swap.target, while its default deps put it After=basic.target); still wanted by multi-user.target',
+        bool(zr) and not any('swap.target' in l for l in zr) and SD + 'swap.target.wants/zram_autostart.service' not in nodes and link(SD + 'multi-user.target.wants/zram_autostart.service') is not None, ' | '.join(zr)[:200])
     if INI:
         import zlib
         lz = os.path.join(d, 'lzoz')

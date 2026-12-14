@@ -171,10 +171,16 @@ printf '[Unit]\nDefaultDependencies=no\nConflicts=shutdown.target\nBefore=shutdo
 for f in gpu-freq gamma-persist; do chmod 644 /m/etc/systemd/system/$f.service.d/wait.conf; chown 0:0 /m/etc/systemd/system/$f.service.d/wait.conf; done
 for f in emulationstation recovery-check r36-hpatt; do chmod 644 /m/etc/systemd/system/$f.service.d/early.conf; chown 0:0 /m/etc/systemd/system/$f.service.d/early.conf; done
 chmod 755 /m/etc/systemd/system/*.service.d; chown 0:0 /m/etc/systemd/system/*.service.d
-# tmp.mount (After=swap.target) -> zram_autostart.service (Before=swap.target, default deps = after basic.target) -> sysinit/udev-settle: the menu waits for tmp.mount, so that chain would pull basic.target back in front of the menu.
+# tmp.mount (After=swap.target) is waited for by the menu; keep the menu independent of anything swap.target may wait for.
 # /etc copy of tmp.mount without After=swap.target (a tmpfs does not need swap). Everything else is the same.
 sed '/^After=swap\.target$/d' /m/usr/lib/systemd/system/tmp.mount > /m/etc/systemd/system/tmp.mount; chmod 644 /m/etc/systemd/system/tmp.mount; chown 0:0 /m/etc/systemd/system/tmp.mount
 echo "TMPMOUNT: $(grep -c swap /m/etc/systemd/system/tmp.mount) $(grep -c '^Where=/tmp' /m/etc/systemd/system/tmp.mount)"
+# ROOT CAUSE of boots with no swap: the stock zram_autostart.service (wanted by swap.target, Before=swap.target, default deps = After=basic.target) is an ordering cycle
+# (sysinit.target -> swap.target -> zram -> basic.target -> sysinit.target); systemd breaks it by deleting a job, on some boots the zram one. Fix: only multi-user.target wants it and
+# nothing is ordered after it, so no target on the way up waits for zram. swap.target.wants must go too: a target adds After= on everything it wants.
+Z=/m/etc/systemd/system/zram_autostart.service
+sed -i -e '/^Before=swap\.target$/d' -e 's/^WantedBy=.*/WantedBy=multi-user.target/' $Z; rm -f /m/etc/systemd/system/swap.target.wants/zram_autostart.service
+echo "ZRAM-UNIT: $(grep -c 'swap\.target' $Z) $(grep -c '^WantedBy=multi-user.target$' $Z) $(ls /m/etc/systemd/system/swap.target.wants 2>/dev/null | grep -c zram)"
 echo "BOOTTIME: $(cat /m/etc/systemd/system/*/wait.conf /m/etc/systemd/system/*/early.conf | wc -l) lines"
 # --- menu before systemd (boot.ini / extlinux.conf: the no-udev initrd AND init=/sbin/r36-fastinit).
 # NO-INITRD BOOT FAILS ON THE REAL CONSOLE (3 flashes: black screen, btrfs root never written, also without init=, also without rootwait); cause NOT CHECKED. Keep the initrd.

@@ -1,0 +1,24 @@
+zram_autostart ordering cycle, 2026-12-14. Before = image usbdev3, after = usbdev3z (k7.sh fix), sha256 d8c2a81ac0fa346f3d077c00813049f9962d96a212f027952601307675844da7
+Console (read-only, dmesg): 'sysinit.target: Job zram_autostart.service/start deleted to break ordering cycle'; /proc/swaps empty
+
+== smoke in VM (tools/leanimg4/smoke.py)
+-- before
+SMOKE FAIL S02 systemd reaches multi-user.target, no failed units (state=degraded multi-user=active failed=[batteryplus.service boot_volume.service cpu-governor.service gamma-persist.service welcome-message.service zram_autostart.service ])
+SMOKE PASS S08b menu unit does not wait for systemd-udev-settle, basic.target or roms2.mount (direct and through the After= chain of 48 units) (settle=0 roms2-closure=0 roms2-direct=0 basic.target=0)
+SMOKE PASS S08d in the real boot recovery-check and r36-hpatt started before the menu (monotonic us) (recovery-check=7621544 hpatt=6592295 menu(latest start, NRestarts=0)=96634571)
+SMOKE FAIL S09 no systemd ordering cycle in this boot's journal (cycle-lines=2 journal-unit-lines=26 sysinit.target: Job swap.target/start deleted to break ordering cycle starting with sysinit.target/start|)
+smoke: 20 PASS, 2 FAIL
+-- after
+SMOKE FAIL S02 systemd reaches multi-user.target, no failed units (state=degraded multi-user=active failed=[batteryplus.service boot_volume.service cpu-governor.service gamma-persist.service welcome-message.service zram_autostart.service ])
+SMOKE PASS S08b menu unit does not wait for systemd-udev-settle, basic.target or roms2.mount (direct and through the After= chain of 48 units) (settle=0 roms2-closure=0 roms2-direct=0 basic.target=0)
+SMOKE PASS S08d in the real boot recovery-check and r36-hpatt started before the menu (monotonic us) (recovery-check=7523408 hpatt=6496656 menu(latest start, NRestarts=0)=96574827)
+SMOKE PASS S09 no systemd ordering cycle in this boot's journal (cycle-lines=0 journal-unit-lines=26 )
+smoke: 22 PASS, 1 FAIL
+
+== static check BT22 (verify.py statements run alone; verify.py itself stops earlier with KeyError 'Restore base.sh' on both images)
+== usbdev3
+FAIL BT22 zram_autostart.service: no ordering cycle (not Before=swap.target and not wanted by swap.target, while its default deps put it After=basic.target); still wanted by multi-user.target
+bt22 fails: 1
+== usbdev3z
+PASS BT22 zram_autostart.service: no ordering cycle (not Before=swap.target and not wanted by swap.target, while its default deps put it After=basic.target); still wanted by multi-user.target
+bt22 fails: 0

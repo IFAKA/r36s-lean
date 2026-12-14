@@ -126,7 +126,7 @@ def main():
     fe = open(os.path.join(HERE, 'payload/r36-frontend.sh'), 'rb').read()
     rc = vmrun.run_job(os.path.join(OUT, 'vm'), PRE + block() + POST, disks=[(tmp, P2, WIN)], routes={'/x/r36-frontend.sh': lambda w: w.write(fe), '/x/r36-fastinit-tr': lambda w: w.write(open(os.path.join(HERE, 'payload/r36-fastinit-tr'), 'rb').read()), **{'/x/' + n: (lambda n=n: (lambda w: w.write(open(os.path.join(HERE, 'payload', n), 'rb').read())))() for n in FAST}}, mem_mb=2048, cpus=4, log=logf, timeout=900)
     txt = open(logf, 'rb').read().decode(errors='replace'); print('VM rc', rc, logf)
-    assert 'JOB-OK' in txt and 'BOOTTIME-OK' in txt and 'FRONTEND-OK' in txt and all(x in txt for x in ('FASTINIT-OK', 'FASTINIT-MAIN-OK', 'ES-ADOPT-OK', 'FASTINIT-TR-OK')) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt, 'VM job failed: ' + logf
+    assert 'JOB-OK' in txt and 'BOOTTIME-OK' in txt and 'ZRAM-UNIT: 0 1 0' in txt and 'FRONTEND-OK' in txt and all(x in txt for x in ('FASTINIT-OK', 'FASTINIT-MAIN-OK', 'ES-ADOPT-OK', 'FASTINIT-TR-OK')) and 'MOUNT-FAIL' not in txt and 'CHECK-RC 0' in txt, 'VM job failed: ' + logf
     assert os.path.getsize(tmp) == os.path.getsize(a.base)
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
     for src, dst in (('boot.ini', '::boot.ini'), ('payload/extlinux.conf', '::extlinux/extlinux.conf')):
