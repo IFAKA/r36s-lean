@@ -20,6 +20,7 @@ import argparse, fcntl, glob, os, signal, struct, subprocess, sys, time
 CHUNK = 1 << 20
 WDIOC_SETTIMEOUT = 0xC0045706
 FIFREEZE = 0xC0045877
+KMOD = '/usr/bin/kmod'
 NEED_UV = {528: 975000, 666: 1050000}   # vdd_logic minimum from the OPP table; dmcset.ko sets no voltage
 dog = None
 
@@ -98,12 +99,13 @@ def switch(ko, mhz):
     """Load dmcset once, return the rate (Hz) the firmware reports, unload it."""
     pet()
     subprocess.run(['dmesg', '-C'], check=True)
-    ins = subprocess.run(['insmod', ko, f'rate_mhz={mhz}'], capture_output=True, text=True, timeout=20)
+    # The lean OS ships kmod but no insmod/rmmod links; kmod picks the command from its first argument.
+    ins = subprocess.run(['insmod', ko, f'rate_mhz={mhz}'], executable=KMOD, capture_output=True, text=True, timeout=20)
     log = subprocess.run(['dmesg'], capture_output=True, text=True).stdout
     say(log.rstrip())
     say(f'insmod rc={ins.returncode} {ins.stderr.strip()}')
     ins.check_returncode()
-    subprocess.run(['rmmod', 'dmcset'], check=True, timeout=20)
+    subprocess.run(['rmmod', 'dmcset'], executable=KMOD, check=True, timeout=20)
     for line in log.splitlines():
         if 'dmcset: asked' in line:
             return int(line.split(' now ')[1].split()[0])
