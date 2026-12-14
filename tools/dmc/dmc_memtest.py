@@ -98,9 +98,11 @@ def switch(ko, mhz):
     """Load dmcset once, return the rate (Hz) the firmware reports, unload it."""
     pet()
     subprocess.run(['dmesg', '-C'], check=True)
-    subprocess.run(['insmod', ko, f'rate_mhz={mhz}'], check=True, timeout=20)
+    ins = subprocess.run(['insmod', ko, f'rate_mhz={mhz}'], capture_output=True, text=True, timeout=20)
     log = subprocess.run(['dmesg'], capture_output=True, text=True).stdout
     say(log.rstrip())
+    say(f'insmod rc={ins.returncode} {ins.stderr.strip()}')
+    ins.check_returncode()
     subprocess.run(['rmmod', 'dmcset'], check=True, timeout=20)
     for line in log.splitlines():
         if 'dmcset: asked' in line:
@@ -170,6 +172,8 @@ def main():
             if not memtest(f'{r}MHz', a.mb, a.passes):
                 return
         say('all steps done')
+    except BaseException as e:
+        say(f'ERROR: {e!r}')   # the reboot below would cut off Python's own traceback
     finally:
         try:
             say('rebooting to the boot clock')
