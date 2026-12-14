@@ -4,7 +4,7 @@
     python3 -I /run/dmc_memtest.py --ko /run/dmcset.ko          # rates: boot (332), 194, 450 MHz
 
 A measurement, not a fix. It changes no file: before the first switch all disks are remounted read-only
-(sysrq u) and the btrfs system disk is frozen (fsfreeze), a hardware watchdog resets a frozen console, and every exit path reboots (sysrq b). The boot
+(sysrq u) and the btrfs system disk is frozen (FIFREEZE), a hardware watchdog resets a frozen console, and every exit path reboots (sysrq b). The boot
 loader then sets the boot clock again. Capture the output on the host (ssh ... | tee); nothing is saved
 on the card. --dry-run runs only the memory test (any computer, no root, no switch, no reboot).
 
@@ -19,6 +19,7 @@ import argparse, fcntl, glob, os, signal, struct, subprocess, sys, time
 
 CHUNK = 1 << 20
 WDIOC_SETTIMEOUT = 0xC0045706
+FIFREEZE = 0xC0045877
 NEED_UV = {528: 975000, 666: 1050000}   # vdd_logic minimum from the OPP table; dmcset.ko sets no voltage
 dog = None
 
@@ -152,7 +153,7 @@ def main():
         time.sleep(5)
         # sysrq u leaves the btrfs system disk writable (console run 2026-12-14). Freeze it: no more
         # writes reach the card, reads still work, and the reboot below ends the freeze.
-        subprocess.run(['fsfreeze', '-f', '/'], check=True, timeout=60)
+        fcntl.ioctl(os.open('/', os.O_RDONLY), FIFREEZE, 0)   # the lean OS has no fsfreeze program
         left = [m for m in disks_still_rw() if m != '/']
         if left:
             say(f'ABORT: still writable: {left}')
