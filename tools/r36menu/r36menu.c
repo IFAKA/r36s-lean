@@ -644,11 +644,16 @@ static void list_select(int sel, double now) {
     aset(&p->scr, scr_target(p, n), now, DUR_LIST); aset(&p->bar, sel, now, DUR_LIST);
     art_t_sel = now;
 }
+/* games page -> games page: the frame (bar, cover box, keys, equal values) stays solid, only what differs fades */
+static int keep_frame, had_sbar;
+static char det[5][32], det_prev[5][32], letter, letter_prev;
 /* ONE function for every page change. dir +1/-1: the header text comes from the right/left; 0: only the body fades. */
 static void go(const char *kind, int tpg, int dir, const char *reason, double now) {
     trans_log(kind, tpg, "started", reason, now);
     memcpy(foot_prev, foot, sizeof foot);
     int was_set = page == nsys;
+    keep_frame = !was_set && tpg != nsys; had_sbar = !was_set && count_of() > VIS;
+    memcpy(det_prev, det, sizeof det); letter_prev = letter;
     page = tpg; sure = 0; edit = -1;
     int is_set = page == nsys;
     if (is_set != was_set) { on_settings = is_set; if (is_set) p_refresh = 1; poll_wake(); }
@@ -999,12 +1004,13 @@ static void draw_footer(double now) {
     flush(atlas, GL_NEAREST);
 }
 static void draw_body(double now) {
-    float pa = (float)aval(&body_a, now); if (pa <= 0.003f) return;
+    float pa = (float)aval(&body_a, now); if (pa <= 0.003f && !keep_frame) return;
+    float sa = keep_frame ? 1 : pa;   /* alpha of the parts that every games page has */
     List *p = cl(); int n = count_of(); int games = in_games();
     double scr = aval(&p->scr, now), bar = aval(&p->bar, now);
     int lw = games ? LW : W - 16;
     set_clip(1);
-    box(LX, LY + (float)(bar - scr) * RH, lw, RH - 2, 1, pa);
+    box(LX, LY + (float)(bar - scr) * RH, lw, RH - 2, 1, sa);
     int i0 = (int)floor(scr) - 1; if (i0 < 0) i0 = 0;
     for (int i = i0; i < n && i <= scr + VIS + 1; i++) {
         float y = LY + (float)(i - scr) * RH + 3;
@@ -1037,20 +1043,21 @@ static void draw_body(double now) {
     }
     if (n > VIS) {
         float tr = VIS * RH, th = (float)VIS / n * tr; if (th < 20) th = 20;
-        box(414, LY, 2, tr, 0.13f, pa); box(414, LY + (float)(scr / (n - VIS)) * (tr - th), 2, th, 0.8f, pa);
+        float ta = keep_frame && had_sbar ? 1 : pa;
+        box(414, LY, 2, tr, 0.13f, ta); box(414, LY + (float)(scr / (n - VIS)) * (tr - th), 2, th, 0.8f, ta);
     }
     /* cover box (placeholder; the picture is drawn later, on top) and the details of the selected game */
     Sys *s = &sys[page]; Game *g = &s->g[p->sel];
     if (g->size == -1) { g->size = file_size(g->path, 0); if (g->size < 0) g->size = -2; }   /* one stat per game, the first time it is selected */
-    box(AX, AY, AW, AH, 0.2f, pa);
-    { char L[2] = {g->name[0] ? g->name[0] : '?', 0}; if (L[0] >= 'a' && L[0] <= 'z') L[0] -= 32; label(AX + AW / 2 - 32, AY + AH / 2 - 32, 8, L, 1, 0.4f, pa); }
-    char v[5][32]; static const char *k[5] = {"size", "card", "played", "last", "save"};
-    sizestr(g->size, v[0], sizeof v[0]);
-    snprintf(v[1], sizeof v[1], "%s", s->tool ? "-" : root2 && root2[0] && !strncmp(g->path, root2, strlen(root2)) && g->path[strlen(root2)] == '/' ? "games" : "system");
-    if (g->plays) snprintf(v[2], sizeof v[2], "%d time%s", g->plays, g->plays == 1 ? "" : "s"); else snprintf(v[2], sizeof v[2], "never");
-    ago(g->last, v[3], sizeof v[3]);
-    snprintf(v[4], sizeof v[4], "%s", !s->saves_known ? "-" : g->save ? "yes" : "none");
-    for (int i = 0; i < 5; i++) { label(AX, 282 + i * 22, 2, k[i], 0, 0.4f, pa); rlabel(W - 8, 282 + i * 22, 2, v[i], 0.8f, pa); }
+    box(AX, AY, AW, AH, 0.2f, sa);
+    { char L[2] = {g->name[0] ? g->name[0] : '?', 0}; if (L[0] >= 'a' && L[0] <= 'z') L[0] -= 32; letter = L[0]; label(AX + AW / 2 - 32, AY + AH / 2 - 32, 8, L, 1, 0.4f, letter == letter_prev ? sa : pa); }
+    char (*v)[32] = det; static const char *k[5] = {"size", "card", "played", "last", "save"};
+    sizestr(g->size, v[0], sizeof det[0]);
+    snprintf(v[1], sizeof det[0], "%s", s->tool ? "-" : root2 && root2[0] && !strncmp(g->path, root2, strlen(root2)) && g->path[strlen(root2)] == '/' ? "games" : "system");
+    if (g->plays) snprintf(v[2], sizeof det[0], "%d time%s", g->plays, g->plays == 1 ? "" : "s"); else snprintf(v[2], sizeof det[0], "never");
+    ago(g->last, v[3], sizeof det[0]);
+    snprintf(v[4], sizeof det[0], "%s", !s->saves_known ? "-" : g->save ? "yes" : "none");
+    for (int i = 0; i < 5; i++) { label(AX, 282 + i * 22, 2, k[i], 0, 0.4f, sa); rlabel(W - 8, 282 + i * 22, 2, v[i], 0.8f, strcmp(v[i], det_prev[i]) ? pa : sa); }
     flush(atlas, GL_NEAREST);
 }
 static void draw_art(double now) {
