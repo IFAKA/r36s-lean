@@ -471,8 +471,13 @@ static int text(float fx, float fy, int sc, const char *s, int maxcols, float r,
     return n;
 }
 static int textlen(const char *s) { int n = 0; for (; *s; s++) if ((unsigned char)*s < 0x80 || (unsigned char)*s >= 0xC0) n++; return n; }
-/* ---------------- art (only the selected game's picture is in memory) ---------------- */
-static GLuint art_tex; static int art_w, art_h; static char *art_for;   /* art_for = path of game the texture belongs to */
+/* ---------------- art ---------------- */
+/* The last ART_N pictures stay on the GPU (at most 256x256 RGBA each), so going back to a game shows it at once. tex 0 = the game has none. */
+#define ART_N 24
+static struct { char *path; GLuint tex; int w, h; unsigned used; } arts[ART_N];
+static unsigned art_tick; static int art_fresh = -1;   /* the slot that is fading in: it arrived while its game was selected */
+static int art_slot(const char *path) { for (int i = 0; i < ART_N; i++) if (arts[i].path && !strcmp(arts[i].path, path)) return i; return -1; }
+static GLuint up_tex;   /* texture being uploaded, not in the cache yet */
 static Anim art_fade;
 /* Art pipeline. Worker thread: find + decode + shrink + premultiply (single slot, newest request wins, stale results dropped).
  * Render thread: only uploads a ready pixel buffer, in chunks of at most ART_CHUNK bytes per frame, and only when no animation runs. */
@@ -482,11 +487,23 @@ static char *rq_path; static unsigned rq_seq;                                   
 static char *res_path; static unsigned char *res_px; static int res_w, res_h, res_ready; static double res_ms; /* result slot (guarded by amx) */
 static char *art_req;                                                             /* render thread: path last requested */
 static unsigned char *up_px; static int up_w, up_h, up_row, up_chunks; static char *up_path; static double up_t0, up_max; /* upload in progress */
+static void art_drop_upload(void) { if (up_tex) { glDeleteTextures(1, &up_tex); up_tex = 0; } free(up_px); up_px = NULL; free(up_path); up_path = NULL; }
 static void art_cancel(void) { /* drop request, result and upload */
     pthread_mutex_lock(&amx); free(rq_path); rq_path = NULL; rq_seq++; free(res_path); free(res_px); res_path = NULL; res_px = NULL; res_ready = 0; pthread_mutex_unlock(&amx);
-    free(up_px); up_px = NULL; free(up_path); up_path = NULL; free(art_req); art_req = NULL;
+    art_drop_upload(); free(art_req); art_req = NULL;
 }
-static void art_free(void) { if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; } free(art_for); art_for = NULL; art_cancel(); }
+static void art_free(void) {
+    for (int i = 0; i < ART_N; i++) { if (arts[i].tex) glDeleteTextures(1, &arts[i].tex); free(arts[i].path); arts[i].path = NULL; arts[i].tex = 0; }
+    art_fresh = -1; art_cancel();
+}
+/* takes path; the least recently shown slot is reused */
+static void art_store(char *path, GLuint tex, int w, int h, const char *sel, double now) {
+    int k = 0; for (int i = 1; i < ART_N; i++) if (!arts[i].path || (arts[k].path && arts[i].used < arts[k].used)) k = i;
+    if (arts[k].tex) glDeleteTextures(1, &arts[k].tex);
+    free(arts[k].path); arts[k].path = path; arts[k].tex = tex; arts[k].w = w; arts[k].h = h; arts[k].used = ++art_tick;
+    if (art_fresh == k) art_fresh = -1;
+    if (tex && !strcmp(path, sel)) { art_fresh = k; ainit(&art_fade, 0); art_fade.from = 0; art_fade.to = 1; art_fade.t0 = now; art_fade.dur = DUR_ART; }
+}
 static char *art_find(const char *rom) {
     static const char *dirs[] = {"images/", "media/", "media/images/", "media/box2dfront/", "", NULL};
     static const char *sfx[] = {"-image", "", "-thumb", "-boxart", NULL};
@@ -910,36 +927,42 @@ static void plays_add(const char *path) {
     fflush(o); fsync(fileno(o)); fclose(o); if (rename(tp, pp)) LOG("plays: rename failed");
 }
 
-/* render thread, once per frame: request the picture, take the ready buffer, upload one chunk. Never while an animation runs, never before the selection rested 120 ms. */
-static int art_pending(void) { return in_games() && !launching && (!art_for || strcmp(art_for, sys[page].g[lists[page].sel].path)); }
+/* render thread, once per frame: request a picture, take the ready buffer, upload one chunk. Never while an animation runs, never before the selection rested 120 ms.
+ * The selected game comes first, then the rows below and above it, so the next press already has its picture. */
+static const char *art_want(void) {
+    if (!in_games() || launching) return NULL;
+    static const int near[] = {0, 1, -1};
+    for (int k = 0; k < 3; k++) { int i = lists[page].sel + near[k]; if (i >= 0 && i < sys[page].ng && art_slot(sys[page].g[i].path) < 0) return sys[page].g[i].path; }
+    return NULL;
+}
+static int art_pending(void) { return art_want() != NULL; }
 static void art_step(double now, int animating) {
-    if (!art_pending() || animating || now - art_t_sel < 120) return;
-    const char *want = sys[page].g[lists[page].sel].path;
-    if (up_px && strcmp(up_path, want)) { if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; } free(up_px); up_px = NULL; free(up_path); up_path = NULL; }
+    const char *want = art_want();
+    if (!want || animating || now - art_t_sel < 120) return;
+    const char *sel = sys[page].g[lists[page].sel].path;
+    if (up_px && strcmp(up_path, want)) art_drop_upload();
     if (!up_px) {
         char *rp = NULL; unsigned char *rx = NULL; int rw = 0, rh = 0, ready = 0; double rms = 0;
         pthread_mutex_lock(&amx); if (res_ready) { rp = res_path; rx = res_px; rw = res_w; rh = res_h; rms = res_ms; res_path = NULL; res_px = NULL; res_ready = 0; ready = 1; } pthread_mutex_unlock(&amx);
         if (ready) {
+            free(art_req); art_req = NULL;   /* answered: a picture pushed out of the cache can be asked for again */
             if (rp && !strcmp(rp, want)) {
-                if (!rx) { if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; } /* root fix: the old texture stayed and draw_art drew it for the new game, since art_for now matched */
-                    art_for = sdup(want); free(rp); LOG("art: none for %s (worker %.1fms)", want, rms); return; }
-                if (art_tex) { glDeleteTextures(1, &art_tex); art_tex = 0; }
+                if (!rx) { LOG("art: none for %s (worker %.1fms)", want, rms); art_store(rp, 0, 0, 0, sel, now); return; }
                 up_px = rx; up_w = rw; up_h = rh; up_row = 0; up_chunks = 0; up_max = 0; up_path = rp; up_t0 = wall_ms();
-                glGenTextures(1, &art_tex); glBindTexture(GL_TEXTURE_2D, art_tex); glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                glGenTextures(1, &up_tex); glBindTexture(GL_TEXTURE_2D, up_tex); glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, up_w, up_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); make_tex_params(GL_LINEAR);
-                art_w = up_w; art_h = up_h; LOG("art: worker %.1fms, upload start %dx%d", rms, up_w, up_h);
+                LOG("art: worker %.1fms, upload start %dx%d", rms, up_w, up_h);
             } else { free(rp); free(rx); }
         }
     }
     if (up_px) { /* one chunk */
         double a = wall_ms(); int rows = ART_CHUNK / (up_w * 4); if (rows < 1) rows = 1; if (up_row + rows > up_h) rows = up_h - up_row;
-        glBindTexture(GL_TEXTURE_2D, art_tex);
+        glBindTexture(GL_TEXTURE_2D, up_tex);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, up_row, up_w, rows, GL_RGBA, GL_UNSIGNED_BYTE, up_px + (size_t)up_row * up_w * 4);
         up_row += rows; up_chunks++; double c = wall_ms() - a; if (c > up_max) up_max = c;
         if (up_row >= up_h) {
             LOG("art: upload done %dx%d chunks=%d max_chunk=%.2fms total=%.1fms", up_w, up_h, up_chunks, up_max, wall_ms() - up_t0);
-            art_for = up_path; up_path = NULL; free(up_px); up_px = NULL;
-            ainit(&art_fade, 0); art_fade.from = 0; art_fade.to = 1; art_fade.t0 = now; art_fade.dur = DUR_ART;
+            art_store(up_path, up_tex, up_w, up_h, sel, now); up_path = NULL; up_tex = 0; free(up_px); up_px = NULL;
         }
         return;
     }
@@ -1061,16 +1084,18 @@ static void draw_body(double now) {
     flush(atlas, GL_NEAREST);
 }
 static void draw_art(double now) {
-    if (!in_games() || !art_tex || !art_for || strcmp(art_for, sys[page].g[lists[page].sel].path)) return;
+    if (!in_games()) return;
+    int k = art_slot(sys[page].g[lists[page].sel].path); if (k < 0 || !arts[k].tex) return;
+    arts[k].used = ++art_tick;
     float pa = (float)aval(&body_a, now); if (pa < 0.003f) return;
-    double f = aval(&art_fade, now); float sc = 0.95f + 0.05f * (float)f;
-    float w = AW, h = AH, ratio = (float)art_w / art_h;
+    double f = k == art_fresh ? aval(&art_fade, now) : 1; float sc = 0.95f + 0.05f * (float)f;
+    float w = AW, h = AH, ratio = (float)arts[k].w / arts[k].h;
     if (ratio > 1) h = AW / ratio; else w = AH * ratio;
     box(AX, AY, AW, AH, 0, pa * (float)f);   /* the letter of the placeholder must not show around a narrow picture */
     flush(atlas, GL_NEAREST);
     w *= sc; h *= sc;
     quad(AX + (AW - w) / 2, AY + (AH - h) / 2, w, h, 0, 0, 1, 1, 1, 1, 1, pa * (float)f);
-    flush(art_tex, GL_LINEAR);
+    flush(arts[k].tex, GL_LINEAR);
 }
 /* top strip: USB link on the left, battery on the right */
 static void draw_status(void) {
